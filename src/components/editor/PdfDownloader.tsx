@@ -17,7 +17,7 @@ interface PdfDownloaderProps {
 }
 
 export function PdfDownloader({
-  bookId,
+  bookId: _bookId,
   bookTitle,
   interiorPdfUrl,
   coverPdfUrl,

@@ -12,6 +12,9 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Convex has its own type system and generates some files
+    "convex/_generated/**",
+    "convex/**/*.ts",
   ]),
 ]);
 

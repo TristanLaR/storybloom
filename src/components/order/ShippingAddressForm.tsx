@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback } from "react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -94,15 +94,6 @@ export function ShippingAddressForm({
   });
 
   const [errors, setErrors] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    if (initialAddress) {
-      setAddress((prev) => ({
-        ...prev,
-        ...initialAddress,
-      }));
-    }
-  }, [initialAddress]);
 
   const updateField = useCallback(
     (field: keyof ShippingAddress, value: string) => {

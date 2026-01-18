@@ -74,7 +74,7 @@ export function OrderSummary({
           <div className="flex-1 min-w-0">
             <h3 className="font-medium text-gray-900 truncate">{bookTitle}</h3>
             <p className="text-sm text-gray-500 mt-1">
-              Hardcover, 8.75" x 8.75"
+              Hardcover, 8.75&quot; x 8.75&quot;
             </p>
             {onChangeQuantity ? (
               <div className="flex items-center gap-2 mt-2">

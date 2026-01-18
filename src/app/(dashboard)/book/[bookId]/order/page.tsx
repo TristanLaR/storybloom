@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useState, useCallback, useEffect } from "react";
+import { use, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import {
@@ -118,7 +118,7 @@ function OrderConfirmation({
         Order Confirmed!
       </h2>
       <p className="text-gray-600 mb-6">
-        Thank you for your order. Your book "{bookTitle}" is being prepared for
+        Thank you for your order. Your book &ldquo;{bookTitle}&rdquo; is being prepared for
         printing.
       </p>
 
@@ -327,7 +327,7 @@ export default function OrderPage({
       <div>
         <h1 className="text-3xl font-bold text-gray-900">Order Your Book</h1>
         <p className="text-gray-600 mt-2">
-          Get a beautiful printed copy of "{book.title}" delivered to your door
+          Get a beautiful printed copy of &ldquo;{book.title}&rdquo; delivered to your door
         </p>
       </div>
 

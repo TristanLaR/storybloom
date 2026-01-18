@@ -60,7 +60,7 @@ const createMockPages = (): BookPage[] => Array.from({ length: 24 }, (_, i) => (
 
 function PagePreview({
   page,
-  book,
+  book: _book,
   showMargins,
   onTextChange,
   onPositionChange,

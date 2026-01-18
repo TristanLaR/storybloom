@@ -64,7 +64,7 @@ export function SignupForm() {
         flow: "signUp",
       });
       router.push("/dashboard");
-    } catch (err) {
+    } catch (_err) {
       setError("Failed to create account. This email may already be registered.");
     } finally {
       setIsLoading(false);

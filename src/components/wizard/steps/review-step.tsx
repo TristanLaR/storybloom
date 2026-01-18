@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { useWizard, type WizardStep } from "../wizard-context";
 
 const GENERATION_FEE = 4.99;

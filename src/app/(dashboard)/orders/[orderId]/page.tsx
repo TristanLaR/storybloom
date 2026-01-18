@@ -98,7 +98,7 @@ export default function OrderTrackingPage({
           Order Not Found
         </h2>
         <p className="text-gray-600 mb-6">
-          We couldn't find an order with this ID.
+          We couldn&apos;t find an order with this ID.
         </p>
         <Button onClick={() => router.push("/dashboard")}>
           Go to Dashboard
@@ -188,7 +188,7 @@ export default function OrderTrackingPage({
               <p className="text-sm text-gray-500">by {book.authorName}</p>
             )}
             <p className="text-sm text-gray-500 mt-1">
-              Hardcover, 8.75" x 8.75"
+              Hardcover, 8.75&quot; x 8.75&quot;
             </p>
             <p className="text-sm text-gray-500">Quantity: {order.quantity}</p>
           </div>

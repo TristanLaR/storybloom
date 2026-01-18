@@ -234,7 +234,7 @@ export function detectPromptInjection(text: string): {
  */
 export function sanitizeForPrompt(input: string): string {
   // Remove or escape potentially dangerous characters
-  let sanitized = input
+  const sanitized = input
     // Remove newlines that could be used to inject new prompts
     .replace(/[\r\n]+/g, " ")
     // Remove excessive whitespace
