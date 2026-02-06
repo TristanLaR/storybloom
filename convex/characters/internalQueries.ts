@@ -6,7 +6,7 @@ export const getCharactersInternal = internalQuery({
   handler: async (ctx, args) => {
     return await ctx.db
       .query("characters")
-      .withIndex("by_book_order", (q: any) => q.eq("bookId", args.bookId))
+      .withIndex("by_book_order", (q) => q.eq("bookId", args.bookId))
       .collect();
   },
 });

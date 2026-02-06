@@ -1,8 +1,10 @@
 "use node";
 
-import { action, internalAction } from "../_generated/server";
+import { action } from "../_generated/server";
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
+import type { ActionCtx } from "../_generated/server";
 import { generateStoryWithGemini } from "../ai/gemini";
 import {
   generateImageWithNanoBanana,
@@ -11,6 +13,7 @@ import {
   PRINT_DIMENSIONS,
   type CharacterReference,
 } from "../ai/nanoBanana";
+import type { CharacterRecord, BookRecord } from "../types";
 
 // Main book generation action
 export const generateBook = action({
@@ -59,20 +62,29 @@ export const generateBook = action({
         status: "generating",
       });
 
-      // Step 1: Process character reference images (if any)
+      // Step 1: Process character reference images (if any) - parallelized
       await updateJobProgress(ctx, jobId, 5, "Processing character images");
 
-      const characterRefs: CharacterReference[] = [];
-      for (const char of characters) {
-        let stylePrompt: string | undefined;
+      // First, get all image URLs in parallel
+      const charactersWithUrls = await Promise.all(
+        characters.map(async (char) => {
+          const imageUrl = char.referenceImageId
+            ? await ctx.storage.getUrl(char.referenceImageId)
+            : null;
+          return { char, imageUrl };
+        })
+      );
 
-        if (char.referenceImageId) {
-          // Get the image URL from storage
-          const imageUrl = await ctx.storage.getUrl(char.referenceImageId);
+      // Then extract styles in parallel for characters with images
+      const styleExtractionResults = await Promise.all(
+        charactersWithUrls.map(async ({ char, imageUrl }) => {
+          let stylePrompt: string | undefined;
+
           if (imageUrl) {
             try {
+              const imageBuffer = await fetchImageBuffer(imageUrl);
               stylePrompt = await extractCharacterStyle(
-                await fetchImageBuffer(imageUrl),
+                imageBuffer,
                 char.description,
                 nanoBananaApiKey
               );
@@ -81,25 +93,38 @@ export const generateBook = action({
               // Continue without style prompt
             }
           }
-        }
 
+          return { char, stylePrompt };
+        })
+      );
+
+      // Build character refs and update style prompts in parallel
+      const characterRefs: CharacterReference[] = [];
+      const styleUpdatePromises: Promise<unknown>[] = [];
+
+      for (const { char, stylePrompt } of styleExtractionResults) {
         characterRefs.push({
           name: char.name,
           description: char.description,
           stylePrompt,
         });
 
-        // Update character with AI style prompt
+        // Queue style prompt update if we have one
         if (stylePrompt) {
-          await ctx.runMutation(
-            internal.characters.internalMutations.updateCharacterStylePrompt,
-            {
-              characterId: char._id,
-              aiStylePrompt: stylePrompt,
-            }
+          styleUpdatePromises.push(
+            ctx.runMutation(
+              internal.characters.internalMutations.updateCharacterStylePrompt,
+              {
+                characterId: char._id,
+                aiStylePrompt: stylePrompt,
+              }
+            )
           );
         }
       }
+
+      // Wait for all style prompt updates to complete
+      await Promise.all(styleUpdatePromises);
 
       // Step 2: Generate story with Gemini
       await updateJobProgress(ctx, jobId, 15, "Generating story");
@@ -110,7 +135,7 @@ export const generateBook = action({
         mood: book.mood,
         artStyle: book.artStyle,
         authorName: book.authorName,
-        characters: characters.map((c: any) => ({
+        characters: characters.map((c: CharacterRecord) => ({
           name: c.name,
           role: c.role,
           description: c.description,
@@ -124,7 +149,7 @@ export const generateBook = action({
       // Step 3: Create page records
       await updateJobProgress(ctx, jobId, 25, "Creating pages");
 
-      const pageIds: string[] = [];
+      const pageIds: Id<"pages">[] = [];
       for (const page of story.pages) {
         const pageId = await ctx.runMutation(internal.pages.mutations.createPage, {
           bookId: args.bookId,
@@ -235,8 +260,8 @@ export const generateBook = action({
 
 // Helper to update job progress
 async function updateJobProgress(
-  ctx: any,
-  jobId: string,
+  ctx: ActionCtx,
+  jobId: Id<"generationJobs">,
   progress: number,
   currentStep: string
 ): Promise<void> {
@@ -292,7 +317,7 @@ export const regeneratePageImage = action({
       { bookId: page.bookId }
     );
 
-    const characterRefs: CharacterReference[] = characters.map((c: any) => ({
+    const characterRefs: CharacterReference[] = characters.map((c: CharacterRecord) => ({
       name: c.name,
       description: c.description,
       stylePrompt: c.aiStylePrompt,

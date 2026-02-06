@@ -3,52 +3,22 @@
 import { useState, useMemo, useCallback } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useQuery, useMutation } from "convex/react";
+import { api } from "../../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import type { Id } from "../../../../convex/_generated/dataModel";
 
-// Mock data for development
 interface Book {
-  _id: string;
+  _id: Id<"books">;
   title: string;
   status: "setup" | "generating" | "draft" | "finalized" | "ordered";
-  artStyle: string;
-  coverImageUrl: string | null;
+  artStyle: "watercolor" | "cartoon" | "classic" | "whimsical" | "pastel" | "bold";
+  coverImageId?: Id<"_storage">;
   authorName?: string;
   createdAt: number;
   updatedAt: number;
 }
-
-const mockBooks: Book[] = [
-  {
-    _id: "book-1",
-    title: "The Great Adventure",
-    status: "draft",
-    artStyle: "watercolor",
-    coverImageUrl: null,
-    authorName: "Jane Smith",
-    createdAt: Date.now() - 7 * 24 * 60 * 60 * 1000,
-    updatedAt: Date.now() - 1 * 24 * 60 * 60 * 1000,
-  },
-  {
-    _id: "book-2",
-    title: "Princess and the Magic Garden",
-    status: "finalized",
-    artStyle: "whimsical",
-    coverImageUrl: null,
-    authorName: "Emma Wilson",
-    createdAt: Date.now() - 14 * 24 * 60 * 60 * 1000,
-    updatedAt: Date.now() - 3 * 24 * 60 * 60 * 1000,
-  },
-  {
-    _id: "book-3",
-    title: "Dinosaur Discovery",
-    status: "ordered",
-    artStyle: "cartoon",
-    coverImageUrl: null,
-    createdAt: Date.now() - 30 * 24 * 60 * 60 * 1000,
-    updatedAt: Date.now() - 10 * 24 * 60 * 60 * 1000,
-  },
-];
 
 function formatDate(timestamp: number): string {
   const date = new Date(timestamp);
@@ -73,32 +43,37 @@ function formatDate(timestamp: number): string {
 
 const STATUS_CONFIG: Record<
   Book["status"],
-  { label: string; color: string; bgColor: string }
+  { label: string; color: string; bgColor: string; icon: string }
 > = {
   setup: {
     label: "Setup",
     color: "text-gray-600",
     bgColor: "bg-gray-100",
+    icon: "⚙️",
   },
   generating: {
-    label: "Generating",
+    label: "Creating",
     color: "text-amber-700",
-    bgColor: "bg-amber-100",
+    bgColor: "bg-gradient-to-r from-amber-100 to-orange-100",
+    icon: "✨",
   },
   draft: {
     label: "Draft",
-    color: "text-blue-700",
-    bgColor: "bg-blue-100",
+    color: "text-primary-700",
+    bgColor: "bg-primary-100",
+    icon: "📝",
   },
   finalized: {
-    label: "Ready to Order",
-    color: "text-green-700",
-    bgColor: "bg-green-100",
+    label: "Ready!",
+    color: "text-success-700",
+    bgColor: "bg-success-100",
+    icon: "🎉",
   },
   ordered: {
     label: "Ordered",
-    color: "text-purple-700",
-    bgColor: "bg-purple-100",
+    color: "text-accent-700",
+    bgColor: "bg-accent-100",
+    icon: "📦",
   },
 };
 
@@ -111,8 +86,8 @@ function BookActionsMenu({
   onDelete,
 }: {
   book: Book;
-  onDuplicate: (bookId: string) => void;
-  onDelete: (bookId: string) => void;
+  onDuplicate: (bookId: Id<"books">) => void;
+  onDelete: (bookId: Id<"books">) => void;
 }) {
   const [isOpen, setIsOpen] = useState(false);
   const router = useRouter();
@@ -130,7 +105,8 @@ function BookActionsMenu({
           e.stopPropagation();
           setIsOpen(!isOpen);
         }}
-        className="p-1.5 rounded-full bg-white/80 hover:bg-white text-gray-600 hover:text-gray-900 transition-colors"
+        className="p-2 rounded-xl bg-white/90 backdrop-blur-sm hover:bg-white text-gray-500 hover:text-gray-700
+          shadow-sm hover:shadow transition-all"
         aria-label="Book actions"
       >
         <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -153,7 +129,7 @@ function BookActionsMenu({
               setIsOpen(false);
             }}
           />
-          <div className="absolute right-0 top-full mt-1 w-48 bg-white rounded-lg shadow-lg border z-20 py-1">
+          <div className="absolute right-0 top-full mt-2 w-52 bg-white rounded-2xl shadow-xl border border-gray-100 z-20 py-2 overflow-hidden">
             {/* Edit / Continue */}
             {(book.status === "draft" || book.status === "setup") && (
               <button
@@ -162,11 +138,10 @@ function BookActionsMenu({
                   e.stopPropagation();
                   handleAction(() => router.push(`/book/${book._id}`));
                 }}
-                className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                className="w-full px-4 py-2.5 text-left text-sm text-gray-700 hover:bg-primary-50 hover:text-primary-700
+                  flex items-center gap-3 transition-colors"
               >
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                </svg>
+                <span className="text-lg">✏️</span>
                 Continue Editing
               </button>
             )}
@@ -180,12 +155,10 @@ function BookActionsMenu({
                     e.stopPropagation();
                     handleAction(() => router.push(`/book/${book._id}`));
                   }}
-                  className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                  className="w-full px-4 py-2.5 text-left text-sm text-gray-700 hover:bg-primary-50 hover:text-primary-700
+                    flex items-center gap-3 transition-colors"
                 >
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                  </svg>
+                  <span className="text-lg">👁️</span>
                   View Book
                 </button>
                 <button
@@ -193,15 +166,14 @@ function BookActionsMenu({
                     e.preventDefault();
                     e.stopPropagation();
                     handleAction(() => {
-                      // In real implementation, trigger PDF download
+                      // TODO: Implement PDF download
                       console.log("Download PDF for:", book._id);
                     });
                   }}
-                  className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                  className="w-full px-4 py-2.5 text-left text-sm text-gray-700 hover:bg-primary-50 hover:text-primary-700
+                    flex items-center gap-3 transition-colors"
                 >
-                  <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
-                  </svg>
+                  <span className="text-lg">📥</span>
                   Download PDF
                 </button>
               </>
@@ -215,11 +187,10 @@ function BookActionsMenu({
                   e.stopPropagation();
                   handleAction(() => router.push(`/book/${book._id}/order`));
                 }}
-                className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                className="w-full px-4 py-2.5 text-left text-sm text-gray-700 hover:bg-primary-50 hover:text-primary-700
+                  flex items-center gap-3 transition-colors"
               >
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />
-                </svg>
+                <span className="text-lg">🛒</span>
                 Order Print
               </button>
             )}
@@ -231,14 +202,15 @@ function BookActionsMenu({
                   e.stopPropagation();
                   handleAction(() => router.push(`/book/${book._id}/order`));
                 }}
-                className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+                className="w-full px-4 py-2.5 text-left text-sm text-gray-700 hover:bg-primary-50 hover:text-primary-700
+                  flex items-center gap-3 transition-colors"
               >
-                <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-                </svg>
+                <span className="text-lg">🔄</span>
                 Reorder Print
               </button>
             )}
+
+            <div className="my-1 border-t border-gray-100" />
 
             {/* Duplicate */}
             <button
@@ -247,11 +219,10 @@ function BookActionsMenu({
                 e.stopPropagation();
                 handleAction(() => onDuplicate(book._id));
               }}
-              className="w-full px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-50 flex items-center gap-2"
+              className="w-full px-4 py-2.5 text-left text-sm text-gray-700 hover:bg-gray-50
+                flex items-center gap-3 transition-colors"
             >
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
-              </svg>
+              <span className="text-lg">📋</span>
               Duplicate
             </button>
 
@@ -262,11 +233,10 @@ function BookActionsMenu({
                 e.stopPropagation();
                 handleAction(() => onDelete(book._id));
               }}
-              className="w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-red-50 flex items-center gap-2"
+              className="w-full px-4 py-2.5 text-left text-sm text-red-600 hover:bg-red-50
+                flex items-center gap-3 transition-colors"
             >
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-              </svg>
+              <span className="text-lg">🗑️</span>
               Delete
             </button>
           </div>
@@ -282,8 +252,8 @@ function BookCard({
   onDelete,
 }: {
   book: Book;
-  onDuplicate: (bookId: string) => void;
-  onDelete: (bookId: string) => void;
+  onDuplicate: (bookId: Id<"books">) => void;
+  onDelete: (bookId: Id<"books">) => void;
 }) {
   const status = STATUS_CONFIG[book.status];
   const href =
@@ -296,33 +266,34 @@ function BookCard({
   return (
     <Link
       href={href}
-      className="group bg-white rounded-xl border border-gray-200 overflow-hidden hover:shadow-lg hover:border-primary-300 transition-all duration-200"
+      className="group card-interactive overflow-hidden"
     >
       {/* Cover Image */}
-      <div className="aspect-square bg-gradient-to-br from-gray-100 to-gray-50 relative overflow-hidden">
-        {book.coverImageUrl ? (
-          <img
-            src={book.coverImageUrl}
-            alt={book.title}
-            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-          />
+      <div className="aspect-[4/5] bg-gradient-to-br from-gray-100 via-gray-50 to-white relative overflow-hidden">
+        {book.coverImageId ? (
+          <CoverImage coverImageId={book.coverImageId} title={book.title} />
         ) : (
-          <div className="w-full h-full flex items-center justify-center">
+          <div className="w-full h-full flex items-center justify-center p-6">
             <div className="text-center">
-              <svg
-                className="w-12 h-12 mx-auto text-gray-300 mb-2"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={1.5}
-                  d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"
-                />
-              </svg>
-              <span className="text-xs text-gray-400 capitalize">
+              <div className="w-20 h-24 mx-auto mb-4 rounded-lg bg-gradient-to-br from-primary-200 to-accent-200
+                shadow-md relative overflow-hidden group-hover:scale-105 transition-transform duration-300">
+                <div className="absolute inset-1 bg-white/90 rounded-r-md flex items-center justify-center">
+                  <svg
+                    className="w-8 h-8 text-primary-400"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={1.5}
+                      d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"
+                    />
+                  </svg>
+                </div>
+              </div>
+              <span className="text-xs text-gray-400 capitalize font-medium">
                 {book.artStyle} style
               </span>
             </div>
@@ -333,11 +304,12 @@ function BookCard({
         <div className="absolute top-3 left-3">
           <span
             className={cn(
-              "px-2.5 py-1 rounded-full text-xs font-medium",
+              "px-3 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 shadow-sm",
               status.bgColor,
               status.color
             )}
           >
+            <span>{status.icon}</span>
             {status.label}
           </span>
         </div>
@@ -349,28 +321,16 @@ function BookCard({
 
         {/* Generating Animation */}
         {book.status === "generating" && (
-          <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+          <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/30 to-transparent flex items-end justify-center pb-8">
             <div className="text-center text-white">
-              <svg
-                className="w-8 h-8 mx-auto animate-spin mb-2"
-                fill="none"
-                viewBox="0 0 24 24"
-              >
-                <circle
-                  className="opacity-25"
-                  cx="12"
-                  cy="12"
-                  r="10"
-                  stroke="currentColor"
-                  strokeWidth="4"
-                />
-                <path
-                  className="opacity-75"
-                  fill="currentColor"
-                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                />
-              </svg>
-              <span className="text-sm">Creating your book...</span>
+              <div className="flex items-center gap-2 mb-2">
+                <span className="animate-bounce">✨</span>
+                <span className="text-sm font-medium">Creating magic...</span>
+                <span className="animate-bounce delay-150">✨</span>
+              </div>
+              <div className="w-32 h-1.5 bg-white/30 rounded-full overflow-hidden">
+                <div className="h-full bg-white rounded-full animate-pulse w-2/3" />
+              </div>
             </div>
           </div>
         )}
@@ -378,13 +338,16 @@ function BookCard({
 
       {/* Book Info */}
       <div className="p-4">
-        <h3 className="font-semibold text-gray-900 truncate group-hover:text-primary-600 transition-colors">
+        <h3 className="font-semibold text-gray-900 truncate group-hover:text-primary-600 transition-colors text-lg">
           {book.title}
         </h3>
         {book.authorName && (
-          <p className="text-sm text-gray-500 truncate">by {book.authorName}</p>
+          <p className="text-sm text-gray-500 truncate mt-0.5">by {book.authorName}</p>
         )}
-        <p className="text-xs text-gray-400 mt-2">
+        <p className="text-xs text-gray-400 mt-2 flex items-center gap-1">
+          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+          </svg>
           Updated {formatDate(book.updatedAt)}
         </p>
       </div>
@@ -392,17 +355,29 @@ function BookCard({
   );
 }
 
+function CoverImage({ coverImageId, title }: { coverImageId: Id<"_storage">; title: string }) {
+  // We'd need to get the URL from storage - for now show placeholder
+  // In a real implementation, we'd use useQuery to get the storage URL
+  return (
+    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-primary-100 to-accent-100">
+      <span className="text-4xl">📖</span>
+    </div>
+  );
+}
+
 function CreateBookCard() {
   return (
     <Link
       href="/book/new"
-      className="group bg-white rounded-xl border-2 border-dashed border-gray-300 overflow-hidden hover:border-primary-400 hover:bg-primary-50 transition-all duration-200 flex flex-col"
+      className="group card-playful overflow-hidden flex flex-col"
     >
-      <div className="aspect-square flex items-center justify-center">
+      <div className="aspect-[4/5] flex items-center justify-center bg-gradient-to-br from-primary-50 via-accent-50 to-warm-50">
         <div className="text-center p-6">
-          <div className="w-16 h-16 mx-auto bg-primary-100 rounded-full flex items-center justify-center mb-4 group-hover:bg-primary-200 transition-colors">
+          <div className="w-20 h-20 mx-auto bg-gradient-to-br from-primary-500 to-accent-500 rounded-2xl
+            flex items-center justify-center mb-4 shadow-lg group-hover:shadow-xl group-hover:scale-110
+            transition-all duration-300">
             <svg
-              className="w-8 h-8 text-primary-600"
+              className="w-10 h-10 text-white"
               fill="none"
               viewBox="0 0 24 24"
               stroke="currentColor"
@@ -415,16 +390,21 @@ function CreateBookCard() {
               />
             </svg>
           </div>
-          <h3 className="font-semibold text-gray-900 group-hover:text-primary-600 transition-colors">
+          <h3 className="font-bold text-gray-900 group-hover:text-primary-600 transition-colors text-lg">
             Create New Book
           </h3>
-          <p className="text-sm text-gray-500 mt-1">
-            Start a new personalized story
+          <p className="text-sm text-gray-500 mt-2">
+            Start a new magical adventure
           </p>
         </div>
       </div>
-      <div className="p-4 border-t border-gray-100">
-        <div className="h-[52px]" /> {/* Spacer to match BookCard height */}
+      <div className="p-4 border-t border-gray-100/50">
+        <div className="flex items-center justify-center gap-2 text-primary-600 font-medium">
+          <span>Get started</span>
+          <svg className="w-4 h-4 group-hover:translate-x-1 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 8l4 4m0 0l-4 4m4-4H3" />
+          </svg>
+        </div>
       </div>
     </Link>
   );
@@ -432,47 +412,47 @@ function CreateBookCard() {
 
 function EmptyState() {
   return (
-    <div className="text-center py-16">
-      <div className="w-24 h-24 mx-auto bg-primary-100 rounded-full flex items-center justify-center mb-6">
-        <svg
-          className="w-12 h-12 text-primary-500"
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={1.5}
-            d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"
-          />
-        </svg>
+    <div className="text-center py-16 px-4">
+      <div className="max-w-md mx-auto">
+        {/* Playful illustration */}
+        <div className="relative w-48 h-48 mx-auto mb-8">
+          <div className="absolute inset-0 bg-gradient-to-br from-primary-100 to-accent-100 rounded-full animate-pulse" />
+          <div className="absolute inset-4 bg-white rounded-full flex items-center justify-center shadow-lg">
+            <div className="text-6xl">📚</div>
+          </div>
+          {/* Floating sparkles */}
+          <div className="absolute top-2 right-2 text-2xl animate-bounce">✨</div>
+          <div className="absolute bottom-4 left-0 text-xl animate-bounce delay-150">⭐</div>
+          <div className="absolute top-1/2 -right-2 text-lg animate-bounce delay-300">🌟</div>
+        </div>
+
+        <h2 className="text-display text-3xl text-gray-900 mb-3">
+          Your Library Awaits!
+        </h2>
+        <p className="text-gray-600 text-lg leading-relaxed mb-8">
+          Create your first personalized children&apos;s book with custom characters
+          and watch the magic unfold!
+        </p>
+        <Link href="/book/new">
+          <Button variant="magical" size="lg">
+            <span className="mr-2">✨</span>
+            Create Your First Book
+            <svg
+              className="w-5 h-5 ml-2"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M17 8l4 4m0 0l-4 4m4-4H3"
+              />
+            </svg>
+          </Button>
+        </Link>
       </div>
-      <h2 className="text-2xl font-bold text-gray-900 mb-2">
-        Create Your First Book
-      </h2>
-      <p className="text-gray-600 max-w-md mx-auto mb-8">
-        Design a personalized children&apos;s book with custom characters, settings, and
-        stories. It&apos;s easy and fun!
-      </p>
-      <Link href="/book/new">
-        <Button size="lg">
-          <svg
-            className="w-5 h-5 mr-2"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M12 4v16m8-8H4"
-            />
-          </svg>
-          Create Your First Book
-        </Button>
-      </Link>
     </div>
   );
 }
@@ -483,13 +463,13 @@ function LoadingSkeleton() {
       {[1, 2, 3, 4].map((i) => (
         <div
           key={i}
-          className="bg-white rounded-xl border border-gray-200 overflow-hidden animate-pulse"
+          className="bg-white rounded-2xl border border-gray-100 overflow-hidden animate-pulse shadow-sm"
         >
-          <div className="aspect-square bg-gray-200" />
+          <div className="aspect-[4/5] bg-gradient-to-br from-gray-100 to-gray-50" />
           <div className="p-4 space-y-3">
-            <div className="h-5 bg-gray-200 rounded w-3/4" />
-            <div className="h-4 bg-gray-200 rounded w-1/2" />
-            <div className="h-3 bg-gray-200 rounded w-1/3" />
+            <div className="h-5 bg-gray-200 rounded-lg w-3/4" />
+            <div className="h-4 bg-gray-100 rounded-lg w-1/2" />
+            <div className="h-3 bg-gray-100 rounded-lg w-1/3" />
           </div>
         </div>
       ))}
@@ -501,43 +481,32 @@ function DeleteConfirmationModal({
   bookTitle,
   onConfirm,
   onCancel,
+  isDeleting,
 }: {
   bookTitle: string;
   onConfirm: () => void;
   onCancel: () => void;
+  isDeleting: boolean;
 }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/50" onClick={onCancel} />
-      <div className="relative bg-white rounded-lg shadow-xl max-w-md w-full p-6">
-        <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 bg-red-100 rounded-full flex items-center justify-center">
-            <svg
-              className="w-5 h-5 text-red-600"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
-              />
-            </svg>
+      <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onCancel} />
+      <div className="relative bg-white rounded-3xl shadow-2xl max-w-md w-full p-8 animate-slide-up-fade">
+        <div className="text-center mb-6">
+          <div className="w-16 h-16 mx-auto bg-red-100 rounded-2xl flex items-center justify-center mb-4">
+            <span className="text-3xl">🗑️</span>
           </div>
-          <h3 className="text-lg font-semibold text-gray-900">Delete Book</h3>
+          <h3 className="text-xl font-bold text-gray-900 mb-2">Delete Book?</h3>
+          <p className="text-gray-600">
+            Are you sure you want to delete &quot;{bookTitle}&quot;? This can&apos;t be undone.
+          </p>
         </div>
-        <p className="text-gray-600 mb-6">
-          Are you sure you want to delete &quot;{bookTitle}&quot;? This action cannot be undone.
-          All pages, characters, and associated data will be permanently removed.
-        </p>
-        <div className="flex gap-3 justify-end">
-          <Button variant="outline" onClick={onCancel}>
-            Cancel
+        <div className="flex gap-3">
+          <Button variant="outline" onClick={onCancel} className="flex-1" disabled={isDeleting}>
+            Keep It
           </Button>
-          <Button variant="destructive" onClick={onConfirm}>
-            Delete Book
+          <Button variant="destructive" onClick={onConfirm} className="flex-1" disabled={isDeleting}>
+            {isDeleting ? "Deleting..." : "Delete"}
           </Button>
         </div>
       </div>
@@ -550,38 +519,50 @@ function FilterSortBar({
   sort,
   onFilterChange,
   onSortChange,
+  bookCount,
 }: {
   filter: FilterOption;
   sort: SortOption;
   onFilterChange: (filter: FilterOption) => void;
   onSortChange: (sort: SortOption) => void;
+  bookCount: number;
 }) {
   return (
-    <div className="flex flex-wrap items-center gap-4 p-4 bg-white rounded-lg border">
-      {/* Filter */}
+    <div className="flex flex-wrap items-center justify-between gap-4 p-4 bg-white/80 backdrop-blur-sm rounded-2xl border border-gray-100 shadow-sm">
       <div className="flex items-center gap-2">
-        <label className="text-sm font-medium text-gray-700">Filter:</label>
-        <select
-          value={filter}
-          onChange={(e) => onFilterChange(e.target.value as FilterOption)}
-          className="text-sm border-gray-300 rounded-md focus:ring-primary-500 focus:border-primary-500"
-        >
-          <option value="all">All Books</option>
-          <option value="setup">Setup</option>
-          <option value="generating">Generating</option>
-          <option value="draft">Draft</option>
-          <option value="finalized">Ready to Order</option>
-          <option value="ordered">Ordered</option>
-        </select>
+        <span className="text-sm text-gray-500">{bookCount} book{bookCount !== 1 ? 's' : ''}</span>
       </div>
 
-      {/* Sort */}
-      <div className="flex items-center gap-2">
-        <label className="text-sm font-medium text-gray-700">Sort:</label>
+      <div className="flex flex-wrap items-center gap-3">
+        {/* Filter Pills */}
+        <div className="flex items-center gap-1 p-1 bg-gray-100 rounded-xl">
+          {[
+            { value: "all", label: "All" },
+            { value: "draft", label: "📝 Drafts" },
+            { value: "finalized", label: "🎉 Ready" },
+            { value: "ordered", label: "📦 Ordered" },
+          ].map((option) => (
+            <button
+              key={option.value}
+              onClick={() => onFilterChange(option.value as FilterOption)}
+              className={cn(
+                "px-3 py-1.5 rounded-lg text-sm font-medium transition-all",
+                filter === option.value
+                  ? "bg-white text-gray-900 shadow-sm"
+                  : "text-gray-600 hover:text-gray-900"
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Sort Dropdown */}
         <select
           value={sort}
           onChange={(e) => onSortChange(e.target.value as SortOption)}
-          className="text-sm border-gray-300 rounded-md focus:ring-primary-500 focus:border-primary-500"
+          className="text-sm border-0 bg-gray-100 rounded-xl py-2 pl-3 pr-8 text-gray-700 font-medium
+            focus:ring-2 focus:ring-primary-500 focus:ring-offset-2 cursor-pointer"
         >
           <option value="newest">Newest First</option>
           <option value="oldest">Oldest First</option>
@@ -592,16 +573,72 @@ function FilterSortBar({
   );
 }
 
-export default function DashboardPage() {
-  // In real implementation:
-  // const books = useQuery(api.books.getUserBooks);
-  // const isLoading = books === undefined;
+function StatsCards({ books }: { books: Book[] }) {
+  const stats = [
+    {
+      label: "Total Books",
+      value: books.length,
+      icon: "📚",
+      gradient: "from-primary-500 to-primary-600",
+    },
+    {
+      label: "In Progress",
+      value: books.filter((b) => b.status === "draft" || b.status === "setup").length,
+      icon: "📝",
+      gradient: "from-blue-500 to-blue-600",
+    },
+    {
+      label: "Ready to Print",
+      value: books.filter((b) => b.status === "finalized").length,
+      icon: "🎉",
+      gradient: "from-success-500 to-success-600",
+    },
+    {
+      label: "Ordered",
+      value: books.filter((b) => b.status === "ordered").length,
+      icon: "📦",
+      gradient: "from-accent-500 to-accent-600",
+    },
+  ];
 
-  const [isLoading] = useState(false);
-  const [books, setBooks] = useState<Book[]>(mockBooks);
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+      {stats.map((stat) => (
+        <div
+          key={stat.label}
+          className="relative overflow-hidden bg-white rounded-2xl border border-gray-100 p-4 shadow-sm
+            hover:shadow-md transition-shadow"
+        >
+          <div className="flex items-start justify-between">
+            <div>
+              <p className="text-3xl font-bold text-gray-900">{stat.value}</p>
+              <p className="text-sm text-gray-500 mt-1">{stat.label}</p>
+            </div>
+            <div className={cn(
+              "w-10 h-10 rounded-xl bg-gradient-to-br flex items-center justify-center text-lg shadow-sm",
+              stat.gradient
+            )}>
+              <span className="brightness-0 invert">{stat.icon}</span>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function DashboardPage() {
+  const booksData = useQuery(api.books.queries.listUserBooks);
+  const deleteBookMutation = useMutation(api.books.mutations.deleteBook);
+  const duplicateBookMutation = useMutation(api.books.mutations.duplicateBook);
+
   const [filter, setFilter] = useState<FilterOption>("all");
   const [sort, setSort] = useState<SortOption>("newest");
-  const [deleteModal, setDeleteModal] = useState<{ bookId: string; title: string } | null>(null);
+  const [deleteModal, setDeleteModal] = useState<{ bookId: Id<"books">; title: string } | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  const isLoading = booksData === undefined;
+  const books: Book[] = (booksData || []) as Book[];
 
   // Filter and sort books
   const filteredAndSortedBooks = useMemo(() => {
@@ -629,78 +666,58 @@ export default function DashboardPage() {
     return result;
   }, [books, filter, sort]);
 
-  const handleDuplicate = useCallback((bookId: string) => {
-    // In real implementation: call mutation
-    // const newBookId = await duplicateBook({ bookId });
-    const bookToDuplicate = books.find((b) => b._id === bookId);
-    if (bookToDuplicate) {
-      const newBook: Book = {
-        ...bookToDuplicate,
-        _id: `book-${Date.now()}`,
-        title: `${bookToDuplicate.title} (Copy)`,
-        status: "draft",
-        createdAt: Date.now(),
-        updatedAt: Date.now(),
-      };
-      setBooks((prev) => [newBook, ...prev]);
+  const handleDuplicate = useCallback(async (bookId: Id<"books">) => {
+    try {
+      await duplicateBookMutation({ bookId });
+    } catch (error) {
+      console.error("Failed to duplicate book:", error);
     }
-  }, [books]);
+  }, [duplicateBookMutation]);
 
-  const handleDelete = useCallback((bookId: string) => {
+  const handleDelete = useCallback((bookId: Id<"books">) => {
     const book = books.find((b) => b._id === bookId);
     if (book) {
       setDeleteModal({ bookId, title: book.title });
     }
   }, [books]);
 
-  const confirmDelete = useCallback(() => {
+  const confirmDelete = useCallback(async () => {
     if (deleteModal) {
-      // In real implementation: call mutation
-      // await deleteBook({ bookId: deleteModal.bookId });
-      setBooks((prev) => prev.filter((b) => b._id !== deleteModal.bookId));
-      setDeleteModal(null);
+      setIsDeleting(true);
+      try {
+        await deleteBookMutation({ bookId: deleteModal.bookId });
+        setDeleteModal(null);
+      } catch (error) {
+        console.error("Failed to delete book:", error);
+      } finally {
+        setIsDeleting(false);
+      }
     }
-  }, [deleteModal]);
+  }, [deleteModal, deleteBookMutation]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold text-gray-900">My Books</h1>
-          <p className="text-gray-600 mt-2">
-            Your personalized children&apos;s book collection
+          <h1 className="text-display text-4xl text-gray-900 mb-2">My Books</h1>
+          <p className="text-gray-600 text-lg">
+            Your magical story collection ✨
           </p>
         </div>
-        {books.length > 0 && (
-          <Link href="/book/new">
-            <Button>
-              <svg
-                className="w-5 h-5 mr-2"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M12 4v16m8-8H4"
-                />
-              </svg>
-              New Book
-            </Button>
-          </Link>
-        )}
       </div>
 
+      {/* Stats */}
+      {!isLoading && books.length > 0 && <StatsCards books={books} />}
+
       {/* Filter/Sort Bar */}
-      {books.length > 0 && (
+      {!isLoading && books.length > 0 && (
         <FilterSortBar
           filter={filter}
           sort={sort}
           onFilterChange={setFilter}
           onSortChange={setSort}
+          bookCount={filteredAndSortedBooks.length}
         />
       )}
 
@@ -710,13 +727,16 @@ export default function DashboardPage() {
       ) : books.length === 0 ? (
         <EmptyState />
       ) : filteredAndSortedBooks.length === 0 ? (
-        <div className="text-center py-12">
-          <p className="text-gray-500">No books match the current filter.</p>
+        <div className="text-center py-16 px-4">
+          <div className="w-20 h-20 mx-auto bg-gray-100 rounded-2xl flex items-center justify-center mb-4">
+            <span className="text-4xl">🔍</span>
+          </div>
+          <p className="text-gray-600 text-lg mb-4">No books match this filter</p>
           <button
             onClick={() => setFilter("all")}
-            className="text-primary-600 hover:underline mt-2"
+            className="text-primary-600 hover:text-primary-700 font-medium"
           >
-            Clear filter
+            Show all books
           </button>
         </div>
       ) : (
@@ -733,40 +753,13 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Quick Stats */}
-      {books.length > 0 && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-6 border-t">
-          <div className="bg-white rounded-lg border p-4 text-center">
-            <p className="text-2xl font-bold text-gray-900">{books.length}</p>
-            <p className="text-sm text-gray-500">Total Books</p>
-          </div>
-          <div className="bg-white rounded-lg border p-4 text-center">
-            <p className="text-2xl font-bold text-blue-600">
-              {books.filter((b) => b.status === "draft").length}
-            </p>
-            <p className="text-sm text-gray-500">In Progress</p>
-          </div>
-          <div className="bg-white rounded-lg border p-4 text-center">
-            <p className="text-2xl font-bold text-green-600">
-              {books.filter((b) => b.status === "finalized").length}
-            </p>
-            <p className="text-sm text-gray-500">Ready to Order</p>
-          </div>
-          <div className="bg-white rounded-lg border p-4 text-center">
-            <p className="text-2xl font-bold text-purple-600">
-              {books.filter((b) => b.status === "ordered").length}
-            </p>
-            <p className="text-sm text-gray-500">Ordered</p>
-          </div>
-        </div>
-      )}
-
       {/* Delete Confirmation Modal */}
       {deleteModal && (
         <DeleteConfirmationModal
           bookTitle={deleteModal.title}
           onConfirm={confirmDelete}
           onCancel={() => setDeleteModal(null)}
+          isDeleting={isDeleting}
         />
       )}
     </div>

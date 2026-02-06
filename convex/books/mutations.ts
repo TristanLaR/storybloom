@@ -4,6 +4,13 @@ import {
   getAuthenticatedUser,
   verifyBookOwnership,
 } from "../lib/authHelpers";
+import {
+  validateBookInput,
+  validateCharacterInput,
+  validateCharactersArray,
+  sanitizeString,
+  sanitizeOptionalString,
+} from "../lib/validation";
 
 export const createBook = mutation({
   args: {
@@ -43,10 +50,32 @@ export const createBook = mutation({
   },
   handler: async (ctx, args) => {
     const user = await getAuthenticatedUser(ctx);
+
+    // Validate and sanitize inputs
+    validateBookInput({
+      title: args.title,
+      theme: args.theme,
+      authorName: args.authorName,
+      setting: args.setting,
+    });
+
+    const sanitizedArgs = {
+      ...args,
+      title: sanitizeString(args.title),
+      theme: sanitizeString(args.theme),
+      authorName: sanitizeOptionalString(args.authorName),
+      setting: {
+        primary: sanitizeString(args.setting.primary),
+        timeOfDay: sanitizeOptionalString(args.setting.timeOfDay),
+        season: sanitizeOptionalString(args.setting.season),
+        additionalNotes: sanitizeOptionalString(args.setting.additionalNotes),
+      },
+    };
+
     const now = Date.now();
 
     return await ctx.db.insert("books", {
-      ...args,
+      ...sanitizedArgs,
       userId: user._id,
       status: "setup",
       generationCreditsUsed: 0,

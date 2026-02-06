@@ -1,24 +1,13 @@
 import { QueryCtx, MutationCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
+import {
+  AuthenticationError,
+  AuthorizationError,
+  NotFoundError,
+} from "./errors";
 
-/**
- * Authentication helper functions for Convex mutations and queries.
- * Provides consistent authorization checks across all endpoints.
- */
-
-export class AuthenticationError extends Error {
-  constructor(message: string = "Authentication required") {
-    super(message);
-    this.name = "AuthenticationError";
-  }
-}
-
-export class AuthorizationError extends Error {
-  constructor(message: string = "You don't have permission to access this resource") {
-    super(message);
-    this.name = "AuthorizationError";
-  }
-}
+// Re-export errors for convenience
+export { AuthenticationError, AuthorizationError, NotFoundError };
 
 /**
  * Gets the authenticated user from the context.
@@ -73,11 +62,11 @@ export async function verifyBookOwnership(
 ): Promise<Doc<"books">> {
   const book = await ctx.db.get(bookId);
   if (!book) {
-    throw new Error("Book not found");
+    throw new NotFoundError("Book");
   }
 
   if (book.userId !== user._id) {
-    throw new AuthorizationError("You don't have permission to access this book");
+    throw new AuthorizationError("book");
   }
 
   return book;
@@ -94,7 +83,7 @@ export async function verifyCharacterOwnership(
 ): Promise<{ character: Doc<"characters">; book: Doc<"books"> }> {
   const character = await ctx.db.get(characterId);
   if (!character) {
-    throw new Error("Character not found");
+    throw new NotFoundError("Character");
   }
 
   const book = await verifyBookOwnership(ctx, character.bookId, user);
@@ -112,7 +101,7 @@ export async function verifyPageOwnership(
 ): Promise<{ page: Doc<"pages">; book: Doc<"books"> }> {
   const page = await ctx.db.get(pageId);
   if (!page) {
-    throw new Error("Page not found");
+    throw new NotFoundError("Page");
   }
 
   const book = await verifyBookOwnership(ctx, page.bookId, user);
@@ -130,11 +119,11 @@ export async function verifyOrderOwnership(
 ): Promise<Doc<"orders">> {
   const order = await ctx.db.get(orderId);
   if (!order) {
-    throw new Error("Order not found");
+    throw new NotFoundError("Order");
   }
 
   if (order.userId !== user._id) {
-    throw new AuthorizationError("You don't have permission to access this order");
+    throw new AuthorizationError("order");
   }
 
   return order;

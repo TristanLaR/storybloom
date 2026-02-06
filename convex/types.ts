@@ -112,3 +112,89 @@ export const ORDER_STATUSES = [
   "cancelled",
 ] as const;
 export type OrderStatus = (typeof ORDER_STATUSES)[number];
+
+/**
+ * Character record from the database
+ */
+export interface CharacterRecord {
+  _id: Id<"characters">;
+  _creationTime: number;
+  bookId: Id<"books">;
+  name: string;
+  role: "main" | "supporting";
+  description: string;
+  relationship?: string;
+  referenceImageId?: Id<"_storage">;
+  aiStylePrompt?: string;
+  order: number;
+  createdAt: number;
+}
+
+/**
+ * Book record from the database
+ */
+export interface BookRecord {
+  _id: Id<"books">;
+  _creationTime: number;
+  userId: Id<"users">;
+  title: string;
+  status: BookStatus;
+  theme: string;
+  themeCategory?: "adventure" | "friendship" | "family" | "learning" | "bedtime" | "custom";
+  artStyle: ArtStyle;
+  setting: SettingInput;
+  mood: Mood;
+  authorName?: string;
+  coverImageId?: Id<"_storage">;
+  coverPrompt?: string;
+  coverRegenerationCount?: number;
+  interiorPdfId?: Id<"_storage">;
+  coverPdfId?: Id<"_storage">;
+  generationCreditsUsed: number;
+  createdAt: number;
+  updatedAt: number;
+  finalizedAt?: number;
+}
+
+/**
+ * Page record from the database
+ */
+export interface PageRecord {
+  _id: Id<"pages">;
+  _creationTime: number;
+  bookId: Id<"books">;
+  pageNumber: number;
+  pageType: "title" | "story" | "back_cover";
+  textContent: string;
+  textPosition: "top" | "middle" | "bottom";
+  imageId?: Id<"_storage">;
+  imagePrompt: string;
+  imageGenerationCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/**
+ * Order record from the database
+ */
+export interface OrderRecord {
+  _id: Id<"orders">;
+  _creationTime: number;
+  bookId: Id<"books">;
+  userId: Id<"users">;
+  luluOrderId?: string;
+  luluPrintJobId?: string;
+  quantity: number;
+  status: OrderStatus;
+  shippingAddress: ShippingAddress;
+  shippingMethod: string;
+  printCost: number;
+  shippingCost: number;
+  taxAmount: number;
+  totalAmount: number;
+  stripePaymentIntentId?: string;
+  trackingNumber?: string;
+  trackingUrl?: string;
+  createdAt: number;
+  updatedAt: number;
+}

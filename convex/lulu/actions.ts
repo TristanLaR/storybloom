@@ -1,6 +1,6 @@
 "use node";
 
-import { action } from "../_generated/server";
+import { action, internalAction } from "../_generated/server";
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import {
@@ -12,6 +12,7 @@ import {
   type LuluShippingMethod,
   type LuluPrintJobStatus,
 } from "./client";
+import type { OrderRecord } from "../types";
 
 // Calculate shipping costs for all available methods
 export const calculateShippingOptions = action({
@@ -210,13 +211,19 @@ export const checkOrderStatus = action({
   args: {
     orderId: v.id("orders"),
   },
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<{
+    status: string;
+    internalStatus: string;
+    estimatedShipDate?: string;
+    trackingNumber?: string;
+    trackingUrl?: string;
+  }> => {
     const client = createLuluClient();
 
     // Get the order
     const order = await ctx.runQuery(internal.orders.queries.getOrderInternal, {
       orderId: args.orderId,
-    });
+    }) as OrderRecord | null;
 
     if (!order || !order.luluOrderId) {
       throw new Error("Order not found or not submitted to Lulu");
@@ -262,8 +269,8 @@ export const checkOrderStatus = action({
   },
 });
 
-// Process Lulu webhook event
-export const processLuluWebhook = action({
+// Process Lulu webhook event (internal - called from HTTP handler)
+export const processLuluWebhook = internalAction({
   args: {
     event: v.object({
       event_type: v.string(),
@@ -283,7 +290,7 @@ export const processLuluWebhook = action({
       return { received: true, processed: false };
     }
 
-    const order = orders[0];
+    const order = orders[0] as OrderRecord;
 
     // Handle different event types
     switch (args.event.event_type) {

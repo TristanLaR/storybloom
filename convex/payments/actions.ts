@@ -1,9 +1,10 @@
 "use node";
 
-import { action } from "../_generated/server";
+import { action, internalAction } from "../_generated/server";
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import Stripe from "stripe";
+import type { OrderRecord } from "../types";
 
 // Payment amounts in cents
 const PAYMENT_AMOUNTS = {
@@ -229,7 +230,7 @@ export const createPrintOrderPaymentIntent = action({
   args: {
     orderId: v.id("orders"),
   },
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<{ clientSecret: string | null; paymentIntentId: string; amount: number }> => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) {
       throw new Error("Authentication required");
@@ -241,7 +242,7 @@ export const createPrintOrderPaymentIntent = action({
     // Get order details and verify ownership
     const order = await ctx.runQuery(internal.orders.queries.getOrderInternal, {
       orderId: args.orderId,
-    });
+    }) as OrderRecord | null;
 
     if (!order) {
       throw new Error("Order not found");
@@ -252,7 +253,7 @@ export const createPrintOrderPaymentIntent = action({
     }
 
     // Use the server-calculated total amount from the order (not from client)
-    const amount = order.totalAmount;
+    const amount: number = order.totalAmount;
 
     let customerId = user.stripeCustomerId;
 
@@ -285,7 +286,7 @@ export const createPrintOrderPaymentIntent = action({
           type: "print_order",
           orderId: args.orderId,
           userId: user._id,
-          bookId: order.bookId,
+          bookId: order.bookId || null,
         },
         description: `Print order #${args.orderId}`,
         shipping: {
@@ -329,8 +330,8 @@ export const createPrintOrderPaymentIntent = action({
   },
 });
 
-// Verify and process webhook event
-export const processWebhookEvent = action({
+// Verify and process webhook event (internal - called from HTTP handler)
+export const processWebhookEvent = internalAction({
   args: {
     payload: v.string(),
     signature: v.string(),
