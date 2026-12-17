@@ -10,7 +10,7 @@ export type Mood = "lighthearted" | "gentle" | "exciting" | "educational";
 
 export type CharacterRole = "main" | "supporting";
 
-export type PageType = "title" | "story" | "back_cover";
+export type PageType = "title" | "story" | "back_cover" | "dedication";
 
 export type TextPosition = "top" | "middle" | "bottom";
 

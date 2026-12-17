@@ -1,346 +1,169 @@
 "use node";
 
-import { action, internalAction } from "../_generated/server";
-import { v } from "convex/values";
-import { internal } from "../_generated/api";
-import {
-  createLuluClient,
-  LULU_PRODUCT_SPECS,
-  SHIPPING_OPTIONS,
-  mapLuluStatusToOrderStatus,
-  type LuluAddress,
-  type LuluShippingMethod,
-  type LuluPrintJobStatus,
-} from "./client";
-import type { OrderRecord } from "../types";
+import { ConvexError, v } from "convex/values";
+import { api, internal } from "../_generated/api";
+import { action, internalAction, type ActionCtx } from "../_generated/server";
+import { PRICING } from "../lib/pricing";
+import { checkFile, credentials, LuluApiClient, type QuoteInput } from "./client";
+import { printItem, testAddress, shippingLevel } from "./product";
+import { jobEvent } from "./events";
 
-// Calculate shipping costs for all available methods
+const estimateArgs = { bookId: v.string(), quantity: v.number(), destination: v.number() };
+
+async function quoteInput(
+  ctx: ActionCtx,
+  args: { bookId: string; quantity: number; destination: number },
+): Promise<QuoteInput> {
+  const preview = await ctx.runQuery(api.orders.queries.hardcoverPreview, { bookId: args.bookId });
+  if (!preview?.sandbox) throw new ConvexError("Sign in and choose a book you own.");
+  printItem(preview.pageCount, args.quantity);
+  return {
+    address: testAddress(args.destination),
+    pageCount: preview.pageCount,
+    quantity: args.quantity,
+  };
+}
+
 export const calculateShippingOptions = action({
-  args: {
-    address: v.object({
-      name: v.string(),
-      street1: v.string(),
-      street2: v.optional(v.string()),
-      city: v.string(),
-      state: v.string(),
-      postalCode: v.string(),
-      country: v.string(),
-      phone: v.optional(v.string()),
-    }),
-    quantity: v.number(),
-    pageCount: v.number(),
-  },
-  handler: async (ctx, args) => {
-    const client = createLuluClient();
-
-    const luluAddress: LuluAddress = {
-      name: args.address.name,
-      street1: args.address.street1,
-      street2: args.address.street2,
-      city: args.address.city,
-      state_code: args.address.state,
-      postal_code: args.address.postalCode,
-      country_code: args.address.country,
-      phone_number: args.address.phone,
-    };
-
-    const lineItems = [
-      {
-        pod_package_id: LULU_PRODUCT_SPECS.productId,
-        quantity: args.quantity,
-      },
-    ];
-
+  args: estimateArgs,
+  handler: async (ctx, args): Promise<Awaited<ReturnType<LuluApiClient["shipping"]>>> => {
+    const input = await quoteInput(ctx, args);
     try {
-      const shippingOptions = await client.getShippingOptions(luluAddress, lineItems);
-
-      return shippingOptions.map((option) => {
-        const optionInfo = SHIPPING_OPTIONS.find(
-          (o) => o.level === option.shipping_level
-        );
-
-        return {
-          level: option.shipping_level,
-          name: optionInfo?.name || option.shipping_level,
-          cost: parseFloat(option.total_cost_incl_tax) * 100, // Convert to cents
-          currency: option.currency,
-          estimatedDelivery: option.estimated_delivery_dates,
-        };
-      });
-    } catch (error) {
-      console.error("Failed to get shipping options:", error);
-      throw new Error("Unable to calculate shipping. Please try again.");
+      return await new LuluApiClient().shipping(input);
+    } catch {
+      throw new ConvexError("Lulu’s sandbox couldn’t return delivery options. Try again later.");
     }
   },
 });
 
-// Calculate print cost for a book
 export const calculatePrintCost = action({
-  args: {
-    quantity: v.number(),
-    pageCount: v.number(),
-  },
-  handler: async (ctx, args) => {
-    // Lulu pricing (approximate - actual pricing from API)
-    // Base cost for hardcover square book + per-page cost
-    const baseCost = 899; // $8.99 base in cents
-    const perPageCost = 4; // $0.04 per page in cents
-    const totalPages = Math.max(24, args.pageCount); // Minimum 24 pages
-
-    const unitCost = baseCost + perPageCost * totalPages;
-    const totalCost = unitCost * args.quantity;
-
-    return {
-      unitCost,
-      totalCost,
-      quantity: args.quantity,
-      pageCount: totalPages,
-    };
-  },
-});
-
-// Submit print order to Lulu
-export const submitPrintOrder = action({
-  args: {
-    orderId: v.id("orders"),
-    bookId: v.id("books"),
-    userEmail: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const client = createLuluClient();
-
-    // Get the order
-    const order = await ctx.runQuery(internal.orders.queries.getOrderInternal, {
-      orderId: args.orderId,
-    });
-
-    if (!order) {
-      throw new Error("Order not found");
-    }
-
-    // Get the book
-    const book = await ctx.runQuery(internal.books.internalQueries.getBookInternal, {
-      bookId: args.bookId,
-    });
-
-    if (!book) {
-      throw new Error("Book not found");
-    }
-
-    // Get PDF URLs
-    let interiorPdfUrl: string | null = null;
-    let coverPdfUrl: string | null = null;
-
-    if (book.interiorPdfId) {
-      interiorPdfUrl = await ctx.storage.getUrl(book.interiorPdfId);
-    }
-    if (book.coverPdfId) {
-      coverPdfUrl = await ctx.storage.getUrl(book.coverPdfId);
-    }
-
-    if (!interiorPdfUrl || !coverPdfUrl) {
-      throw new Error("PDFs not generated. Please generate PDFs before ordering.");
-    }
-
-    // Upload PDFs to Lulu if needed (Lulu accepts URLs directly too)
-    // For now, we'll use the Convex storage URLs directly
-
-    // Prepare Lulu address
-    const luluAddress: LuluAddress = {
-      name: order.shippingAddress.name,
-      street1: order.shippingAddress.street1,
-      street2: order.shippingAddress.street2,
-      city: order.shippingAddress.city,
-      state_code: order.shippingAddress.state,
-      postal_code: order.shippingAddress.postalCode,
-      country_code: order.shippingAddress.country,
-      phone_number: order.shippingAddress.phone,
-      email: args.userEmail,
-    };
-
+  args: { ...estimateArgs, level: v.string() },
+  handler: async (ctx, args): Promise<Awaited<ReturnType<LuluApiClient["quote"]>>> => {
+    const input = await quoteInput(ctx, args);
+    if (!credentials())
+      throw new ConvexError("Set up Lulu sandbox credentials to check the full cost.");
     try {
-      // Create print job with Lulu
-      const luluOrder = await client.createOrder({
-        external_id: args.orderId,
-        contact_email: args.userEmail,
-        shipping_address: luluAddress,
-        shipping_level: order.shippingMethod as LuluShippingMethod,
-        line_items: [
-          {
-            external_id: args.bookId,
-            title: book.title,
-            cover: {
-              source_url: coverPdfUrl,
-            },
-            interior: {
-              source_url: interiorPdfUrl,
-            },
-            pod_package_id: LULU_PRODUCT_SPECS.productId,
-            quantity: order.quantity,
-          },
-        ],
-      });
-
-      // Update order with Lulu IDs
-      await ctx.runMutation(internal.orders.mutations.updateOrderLuluIds, {
-        orderId: args.orderId,
-        luluOrderId: String(luluOrder.id),
-        luluPrintJobId: String(luluOrder.id),
-      });
-
-      // Update order status
-      await ctx.runMutation(internal.orders.mutations.updateOrderStatus, {
-        orderId: args.orderId,
-        status: "submitted_to_lulu",
-      });
-
-      return {
-        success: true,
-        luluOrderId: luluOrder.id,
-        estimatedShipDate: luluOrder.estimated_ship_date,
-      };
-    } catch (error) {
-      console.error("Failed to submit order to Lulu:", error);
-      throw new Error("Failed to submit print order. Please try again.");
+      return await new LuluApiClient().quote(input, shippingLevel(args.level));
+    } catch {
+      throw new ConvexError("Lulu couldn’t quote this delivery method. Try a different option.");
     }
   },
 });
 
-// Check order status from Lulu
-export const checkOrderStatus = action({
-  args: {
-    orderId: v.id("orders"),
-  },
-  handler: async (ctx, args): Promise<{
-    status: string;
-    internalStatus: string;
-    estimatedShipDate?: string;
-    trackingNumber?: string;
-    trackingUrl?: string;
+export const checkPrintFiles = action({
+  args: { bookId: v.id("books") },
+  handler: async (
+    ctx,
+    { bookId },
+  ): Promise<{
+    interior: Awaited<ReturnType<typeof checkFile>>;
+    cover: Awaited<ReturnType<typeof checkFile>>;
+    lowResolution: boolean;
+    interiorUrl: string;
+    coverUrl: string;
   }> => {
-    const client = createLuluClient();
-
-    // Get the order
-    const order = await ctx.runQuery(internal.orders.queries.getOrderInternal, {
-      orderId: args.orderId,
-    }) as OrderRecord | null;
-
-    if (!order || !order.luluOrderId) {
-      throw new Error("Order not found or not submitted to Lulu");
-    }
-
+    const preview = await ctx.runQuery(api.orders.queries.hardcoverPreview, { bookId });
+    if (!preview?.canCheck || preview.sample)
+      throw new ConvexError("Finish the artwork and connect a public HTTPS sandbox first.");
+    const client = new LuluApiClient();
     try {
-      const luluOrder = await client.getOrder(parseInt(order.luluOrderId));
-
-      // Map Lulu status to our internal status
-      const internalStatus = mapLuluStatusToOrderStatus(
-        luluOrder.status.name as LuluPrintJobStatus
-      );
-
-      // Update order status if changed
-      if (order.status !== internalStatus) {
-        await ctx.runMutation(internal.orders.mutations.updateOrderStatus, {
-          orderId: args.orderId,
-          status: internalStatus,
-        });
-      }
-
-      // Update tracking info if available
-      const lineItem = luluOrder.line_items[0];
-      if (lineItem?.tracking_id || lineItem?.tracking_urls?.length) {
-        await ctx.runMutation(internal.orders.mutations.updateOrderTracking, {
-          orderId: args.orderId,
-          trackingNumber: lineItem.tracking_id,
-          trackingUrl: lineItem.tracking_urls?.[0],
-        });
-      }
-
+      const proof = await ctx.runAction(internal.pdf.actions.generatePrintProof, { bookId });
+      if (proof.pageCount !== preview.pageCount) throw new Error("Print files changed.");
+      const [interior, cover] = await Promise.all([
+        checkFile(client, "interior", proof.interiorUrl, proof.pageCount),
+        checkFile(client, "cover", proof.coverUrl, proof.pageCount),
+      ]);
       return {
-        status: luluOrder.status.name,
-        internalStatus,
-        estimatedShipDate: luluOrder.estimated_ship_date,
-        trackingNumber: lineItem?.tracking_id,
-        trackingUrl: lineItem?.tracking_urls?.[0],
+        interior,
+        cover,
+        lowResolution: proof.lowResolution,
+        interiorUrl: proof.interiorUrl,
+        coverUrl: proof.coverUrl,
       };
-    } catch (error) {
-      console.error("Failed to check order status:", error);
-      throw new Error("Failed to get order status from Lulu.");
+    } catch {
+      throw new ConvexError(
+        "We couldn’t complete the PDF check. Check the artwork and Lulu sandbox connection.",
+      );
     }
   },
 });
 
-// Process Lulu webhook event (internal - called from HTTP handler)
-export const processLuluWebhook = internalAction({
-  args: {
-    event: v.object({
-      event_type: v.string(),
-      print_job_id: v.number(),
-      timestamp: v.string(),
-      data: v.optional(v.any()),
-    }),
-  },
-  handler: async (ctx, args) => {
-    // Find the order by Lulu print job ID
-    const orders = await ctx.runQuery(internal.orders.queries.getOrderByLuluId, {
-      luluOrderId: String(args.event.print_job_id),
+// No public action, Stripe callback, cron, or preview calls this function.
+// A future fulfillment worker must explicitly enable test orders in code AND on the server.
+export const submitPrintOrder = internalAction({
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, { orderId }): Promise<string> => {
+    if (!PRICING.hardcover.checkoutEnabled || process.env.LULU_ALLOW_SANDBOX_ORDERS !== "true")
+      throw new Error("Print orders are disabled.");
+    const order = await ctx.runQuery(internal.orders.queries.getOrderInternal, { orderId });
+    if (!order || order.status !== "paid" || order.luluOrderId || order.luluSubmitting)
+      throw new Error("Order is not eligible.");
+    const book = await ctx.runQuery(internal.books.internalQueries.getBookInternal, {
+      bookId: order.bookId,
     });
+    if (
+      !book?.coverPdfId ||
+      !book.interiorPdfId ||
+      book.status !== "finalized" ||
+      book.userId !== order.userId
+    )
+      throw new Error("Finalize and check the print files first.");
+    const pages = await ctx.runQuery(internal.pages.queries.getBookPagesInternal, {
+      bookId: book._id,
+    });
+    printItem(pages.length, order.quantity);
+    const interiorUrl = await ctx.storage.getUrl(book.interiorPdfId),
+      coverUrl = await ctx.storage.getUrl(book.coverPdfId);
+    if (!interiorUrl || !coverUrl) throw new Error("Missing print files.");
+    const client = new LuluApiClient();
+    const input = {
+      address: order.shippingAddress,
+      quantity: order.quantity,
+      pageCount: pages.length,
+    };
+    const quote = await client.quote(input, order.shippingMethod);
+    if (quote.addressWarning || quote.currency !== "USD" || quote.total > order.totalAmount)
+      throw new Error("Review the print quote before submission.");
+    const checks = await Promise.all([
+      checkFile(client, "interior", interiorUrl, pages.length),
+      checkFile(client, "cover", coverUrl, pages.length),
+    ]);
+    if (checks.some((check) => check !== "passed"))
+      throw new Error("Lulu could not validate the files.");
+    const contactEmail = process.env.LULU_SANDBOX_CONTACT_EMAIL?.trim();
+    if (!contactEmail) throw new Error("Configure a sandbox contact email.");
+    await ctx.runMutation(internal.orders.mutations.claimLuluSubmission, {
+      orderId,
+      cover: book.coverPdfId,
+      interior: book.interiorPdfId,
+      bookUpdated: book.updatedAt,
+    });
+    const jobId = String(
+      await client.submit({
+        ...input,
+        orderId,
+        bookId: book._id,
+        title: book.title,
+        contactEmail,
+        level: order.shippingMethod,
+        interiorUrl,
+        coverUrl,
+      }),
+    );
+    await ctx.runMutation(internal.orders.mutations.recordLuluSubmission, { orderId, jobId });
+    return jobId;
+  },
+});
 
-    if (!orders || orders.length === 0) {
-      console.warn(`No order found for Lulu print job ${args.event.print_job_id}`);
-      return { received: true, processed: false };
-    }
-
-    const order = orders[0] as OrderRecord;
-
-    // Handle different event types
-    switch (args.event.event_type) {
-      case "PRINT_JOB_STATUS_CHANGED": {
-        const status = args.event.data?.status as LuluPrintJobStatus;
-        if (status) {
-          const internalStatus = mapLuluStatusToOrderStatus(status);
-          await ctx.runMutation(internal.orders.mutations.updateOrderStatus, {
-            orderId: order._id,
-            status: internalStatus,
-          });
-        }
-        break;
-      }
-
-      case "PRINT_JOB_SHIPPED": {
-        await ctx.runMutation(internal.orders.mutations.updateOrderStatus, {
-          orderId: order._id,
-          status: "shipped",
-        });
-
-        // Update tracking if provided
-        if (args.event.data?.tracking_id || args.event.data?.tracking_url) {
-          await ctx.runMutation(internal.orders.mutations.updateOrderTracking, {
-            orderId: order._id,
-            trackingNumber: args.event.data.tracking_id,
-            trackingUrl: args.event.data.tracking_url,
-          });
-        }
-        break;
-      }
-
-      case "PRINT_JOB_DELIVERED": {
-        await ctx.runMutation(internal.orders.mutations.updateOrderStatus, {
-          orderId: order._id,
-          status: "delivered",
-        });
-        break;
-      }
-
-      case "PRINT_JOB_CANCELLED":
-      case "PRINT_JOB_REJECTED": {
-        await ctx.runMutation(internal.orders.mutations.updateOrderStatus, {
-          orderId: order._id,
-          status: "cancelled",
-        });
-        break;
-      }
-    }
-
-    return { received: true, processed: true };
+export const checkOrderStatus = action({
+  args: { orderId: v.id("orders") },
+  handler: async (ctx, { orderId }): Promise<boolean> => {
+    const order = await ctx.runQuery(api.orders.queries.getOrder, { orderId });
+    if (!order?.luluSandbox || !order.luluOrderId)
+      throw new ConvexError("No sandbox print job for this order.");
+    const event = jobEvent(await new LuluApiClient().status(Number(order.luluOrderId)));
+    if (!event || event.externalId !== orderId || event.jobId !== order.luluOrderId)
+      throw new ConvexError("Couldn’t match this print job.");
+    return ctx.runMutation(internal.orders.mutations.applyLuluStatus, event);
   },
 });

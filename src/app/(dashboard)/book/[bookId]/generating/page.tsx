@@ -1,294 +1,168 @@
 "use client";
 
-import { use, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { use, useState, useMemo } from "react";
+import Link from "next/link";
+import { StoryProgress } from "@/components/wizard/planner/story-progress";
+import { StoryEditor } from "@/components/wizard/planner/story-editor";
+import { useMutation, useAction, useQuery } from "convex/react";
+import { api } from "../../../../../../convex/_generated/api";
+import type { Id } from "../../../../../../convex/_generated/dataModel";
+import { PRICING, usd } from "../../../../../../convex/lib/pricing";
+import { BookWorkspace, CoverPreview } from "@/components/wizard/planner/book-workspace";
+import { checkoutCover } from "@/components/wizard/planner/checkout-cover";
+import p from "@/components/wizard/planner/planner.module.css";
+import s from "@/components/wizard/planner/studio.module.css";
+import { BookPayment } from "@/components/payment/BookPayment";
 
-// Mock data for development - replace with Convex subscriptions when backend is connected
-interface GenerationJob {
-  status: "pending" | "in_progress" | "completed" | "failed";
-  progress: number;
-  currentStep?: string;
-  error?: string;
-}
+export default function GeneratingPage({ params }: { params: Promise<{ bookId: string }> }) {
+  const bookId = use(params).bookId as Id<"books">;
+  const preview = useMemo(() => checkoutCover(bookId), [bookId]);
+  const state = useQuery(api.books.queries.illustrationStatus, { bookId });
+  const save = useMutation(api.pages.mutations.saveManuscript);
+  const saveNotes = useMutation(api.characters.mutations.saveArtNotes);
+  const start = useAction(api.books.actions.generateBook);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
 
-interface Page {
-  pageNumber: number;
-  imageUrl?: string | null;
-  textContent: string;
-}
-
-const GENERATION_STEPS = [
-  { id: "story", label: "Creating Story", description: "Writing your personalized tale" },
-  { id: "images", label: "Generating Art", description: "Illustrating each page" },
-  { id: "cover", label: "Designing Cover", description: "Creating the book cover" },
-];
-
-function StepIndicator({
-  steps,
-  currentProgress,
-}: {
-  steps: typeof GENERATION_STEPS;
-  currentProgress: number;
-}) {
-  return (
-    <div className="flex items-center justify-center space-x-2 sm:space-x-4">
-      {steps.map((step, index) => {
-        const isComplete = currentProgress > (index + 1) * 33;
-        const isActive = currentProgress >= index * 33 && currentProgress <= (index + 1) * 33;
-
-        return (
-          <div key={step.id} className="flex items-center">
-            <div className="flex flex-col items-center">
-              <div
-                className={cn(
-                  "w-10 h-10 rounded-full flex items-center justify-center font-medium transition-all",
-                  isComplete
-                    ? "bg-green-500 text-white"
-                    : isActive
-                    ? "bg-primary-500 text-white animate-pulse"
-                    : "bg-gray-200 text-gray-500"
-                )}
-              >
-                {isComplete ? (
-                  <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                  </svg>
-                ) : (
-                  index + 1
-                )}
-              </div>
-              <span
-                className={cn(
-                  "text-xs mt-2 font-medium hidden sm:block",
-                  isActive ? "text-primary-600" : "text-gray-500"
-                )}
-              >
-                {step.label}
-              </span>
-            </div>
-            {index < steps.length - 1 && (
-              <div
-                className={cn(
-                  "w-8 sm:w-16 h-1 mx-2 rounded-full transition-all",
-                  currentProgress > (index + 1) * 33 ? "bg-green-500" : "bg-gray-200"
-                )}
-              />
-            )}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-function PagePreview({ page }: { page: Page }) {
-  return (
-    <div className="bg-white rounded-lg shadow-sm border overflow-hidden">
-      <div className="aspect-square bg-gray-100 relative">
-        {page.imageUrl ? (
-          <img
-            src={page.imageUrl}
-            alt={`Page ${page.pageNumber}`}
-            className="w-full h-full object-cover"
-          />
-        ) : (
-          <div className="absolute inset-0 flex items-center justify-center">
-            <div className="animate-pulse bg-gray-200 w-full h-full" />
-          </div>
-        )}
-      </div>
-      <div className="p-2">
-        <p className="text-xs text-gray-500 truncate">Page {page.pageNumber}</p>
-      </div>
-    </div>
-  );
-}
-
-export default function GeneratingPage({
-  params,
-}: {
-  params: Promise<{ bookId: string }>;
-}) {
-  const { bookId } = use(params);
-  const router = useRouter();
-
-  // In a real implementation, these would come from Convex subscriptions:
-  // const job = useQuery(api.generationJobs.getActiveJob, { bookId });
-  // const pages = useQuery(api.pages.getBookPagesWithImages, { bookId });
-
-  // Mock state for development
-  const [job, setJob] = useState<GenerationJob>({
-    status: "in_progress",
-    progress: 0,
-    currentStep: "Processing character images",
-  });
-  const [pages, setPages] = useState<Page[]>([]);
-  const [isCancelling, setIsCancelling] = useState(false);
-
-  // Mock progress simulation for development
-  useEffect(() => {
-    if (job.status !== "in_progress") return;
-
-    const interval = setInterval(() => {
-      setJob((prev) => {
-        if (prev.progress >= 100) {
-          return { ...prev, status: "completed" };
-        }
-
-        const newProgress = Math.min(prev.progress + Math.random() * 5, 100);
-        let currentStep = "Processing character images";
-
-        if (newProgress > 15) currentStep = "Generating story";
-        if (newProgress > 25) currentStep = "Creating pages";
-        if (newProgress > 30) currentStep = `Generating illustration ${Math.floor((newProgress - 30) / 2.5) + 1} of 24`;
-        if (newProgress > 85) currentStep = "Generating cover";
-        if (newProgress > 90) currentStep = "Finalizing book";
-
-        // Add mock pages as they "complete"
-        const completedPages = Math.floor((newProgress - 30) / 2.5);
-        if (completedPages > 0 && completedPages <= 24) {
-          setPages((prevPages) => {
-            if (prevPages.length < completedPages) {
-              const newPages = [...prevPages];
-              for (let i = prevPages.length + 1; i <= completedPages; i++) {
-                newPages.push({
-                  pageNumber: i,
-                  imageUrl: null, // Would be actual image URL
-                  textContent: `Story content for page ${i}...`,
-                });
-              }
-              return newPages;
-            }
-            return prevPages;
-          });
-        }
-
-        return { ...prev, progress: newProgress, currentStep };
-      });
-    }, 500);
-
-    return () => clearInterval(interval);
-  }, [job.status]);
-
-  // Redirect when complete
-  useEffect(() => {
-    if (job.status === "completed") {
-      const timer = setTimeout(() => {
-        router.push(`/book/${bookId}`);
-      }, 1500);
-      return () => clearTimeout(timer);
+  async function generate() {
+    setLoading(true);
+    setError("");
+    try {
+      await start({ bookId });
+    } catch {
+      setError("Couldn’t start the book. Check your generation setup and try again.");
+    } finally {
+      setLoading(false);
     }
-  }, [job.status, bookId, router]);
-
-  const handleCancel = async () => {
-    setIsCancelling(true);
-    // In real implementation:
-    // await cancelGenerationJob({ jobId: job._id });
-    setJob((prev) => ({ ...prev, status: "failed", error: "Cancelled by user" }));
-    setTimeout(() => {
-      router.push("/dashboard");
-    }, 1000);
-  };
-
-  if (job.status === "failed") {
-    return (
-      <div className="max-w-xl mx-auto text-center space-y-6 py-16">
-        <div className="w-20 h-20 mx-auto bg-red-100 rounded-full flex items-center justify-center">
-          <svg className="w-10 h-10 text-red-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-          </svg>
-        </div>
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Generation Failed</h1>
-          <p className="text-gray-600 mt-2">{job.error || "Something went wrong during generation"}</p>
-        </div>
-        <div className="flex justify-center gap-4">
-          <Button variant="outline" onClick={() => router.push("/dashboard")}>
-            Back to Dashboard
-          </Button>
-          <Button onClick={() => window.location.reload()}>Try Again</Button>
-        </div>
-      </div>
-    );
   }
 
-  if (job.status === "completed") {
+  if (!state)
     return (
-      <div className="max-w-xl mx-auto text-center space-y-6 py-16">
-        <div className="w-20 h-20 mx-auto bg-green-100 rounded-full flex items-center justify-center">
-          <svg className="w-10 h-10 text-green-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-          </svg>
-        </div>
-        <div>
-          <h1 className="text-2xl font-bold text-gray-900">Your Book is Ready!</h1>
-          <p className="text-gray-600 mt-2">Taking you to the editor...</p>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="max-w-4xl mx-auto space-y-8 py-8 px-4">
-      {/* Header */}
-      <div className="text-center space-y-4">
-        <div className="w-16 h-16 mx-auto bg-primary-100 rounded-full flex items-center justify-center animate-bounce">
-          <span className="text-3xl">✨</span>
-        </div>
-        <h1 className="text-2xl font-bold text-gray-900">Creating Your Story</h1>
-        <p className="text-gray-600">{job.currentStep}</p>
-      </div>
-
-      {/* Step Indicators */}
-      <StepIndicator steps={GENERATION_STEPS} currentProgress={job.progress} />
-
-      {/* Progress Bar */}
-      <div className="space-y-2">
-        <div className="bg-gray-200 rounded-full h-3 w-full overflow-hidden">
-          <div
-            className="bg-primary-600 h-full rounded-full transition-all duration-500 ease-out"
-            style={{ width: `${job.progress}%` }}
-          />
-        </div>
-        <div className="flex justify-between text-sm text-gray-500">
-          <span>{Math.round(job.progress)}% complete</span>
-          <span>~{Math.max(1, Math.round((100 - job.progress) / 10))} min remaining</span>
-        </div>
-      </div>
-
-      {/* Page Previews */}
-      {pages.length > 0 && (
-        <div className="space-y-4">
-          <h2 className="text-lg font-semibold text-gray-900">Pages Preview</h2>
-          <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2">
-            {pages.slice(-8).map((page) => (
-              <PagePreview key={page.pageNumber} page={page} />
-            ))}
-          </div>
-          {pages.length > 8 && (
-            <p className="text-sm text-gray-500 text-center">
-              Showing last 8 of {pages.length} completed pages
-            </p>
+      <BookWorkspace
+        title={state === undefined ? "Opening your book…" : "This book isn’t available"}
+      >
+        <div className={s.opening} role="status">
+          {state === undefined ? (
+            <span className={p.spinner} />
+          ) : (
+            <Link href="/dashboard" className={p.link}>
+              Back to My Books
+            </Link>
           )}
         </div>
-      )}
-
-      {/* Cancel Button */}
-      <div className="text-center">
-        <Button
-          variant="ghost"
-          onClick={handleCancel}
-          disabled={isCancelling}
-          className="text-gray-500"
-        >
-          {isCancelling ? "Cancelling..." : "Cancel Generation"}
-        </Button>
-        <p className="text-xs text-gray-400 mt-2">
-          Cancelling will lose any progress made
-        </p>
+      </BookWorkspace>
+    );
+  if (state.manuscript)
+    return (
+      <StoryEditor
+        key={bookId}
+        title={state.title}
+        cover={state.coverUrl ?? preview?.cover}
+        byline={state.byline ?? preview?.byline}
+        text={state.manuscript}
+        pictures={state.pictures}
+        choices={state.choices ?? undefined}
+        saveNotes={async (notes) => {
+          const changes = state.choices?.characters.flatMap((c, i) =>
+            notes[i] === (c.illustrationNotes ?? "")
+              ? []
+              : [{ characterId: c._id, notes: notes[i] }],
+          );
+          if (changes?.length) await saveNotes({ bookId, changes });
+        }}
+        save={async (text, approve) => {
+          await save({ bookId, text, approve });
+        }}
+      />
+    );
+  const { job, size } = state;
+  const running = job?.status === "pending" || job?.status === "in_progress";
+  const drawing = state.storyWritten || state.ready || !!job?.progress;
+  const stage = !size ? "Checkout" : drawing ? "Illustrations" : "Story";
+  const heading = !size
+    ? "Your digital book"
+    : state.ready
+      ? "Your book is ready"
+      : running
+        ? drawing
+          ? "Illustrating your book"
+          : job?.currentStep
+            ? "Reviewing your story"
+            : "Writing your story"
+        : job?.error
+          ? "Let’s try that again"
+          : drawing
+            ? "Finish your illustrations"
+            : "Let’s write your story";
+  return (
+    <BookWorkspace
+      stage={stage}
+      title={heading}
+      description={
+        !size
+          ? "After payment, we’ll write and review your story. You can edit it before we illustrate."
+          : undefined
+      }
+    >
+      <div className={s.checkout}>
+        <div className={s.product}>
+          <CoverPreview
+            title={state.title}
+            byline={state.byline ?? preview?.byline}
+            cover={state.coverUrl ?? preview?.cover}
+          />
+        </div>
+        <section className={s.order}>
+          <h2>{state.title}</h2>
+          {!size ? (
+            <>
+              <p>
+                A 24-page digital book with 11 illustrated scenes and {PRICING.includedRevisions}{" "}
+                illustration revisions. Extra revisions cost {usd(PRICING.regeneration)} each.
+              </p>
+              {process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY?.startsWith("pk_test_") && (
+                <p>Test checkout renders at 1K. OpenAI API charges still apply.</p>
+              )}
+              <BookPayment bookId={bookId} />
+            </>
+          ) : state.ready ? (
+            <Link className={p.primary} href={"/book/" + bookId}>
+              Open your book
+            </Link>
+          ) : running ? (
+            <div>
+              {drawing ? (
+                <div role="status">
+                  <p>{job.currentStep || "Preparing your illustrations…"}</p>
+                  <progress
+                    aria-label="Book progress"
+                    value={job.progress || undefined}
+                    max={100}
+                  />
+                </div>
+              ) : (
+                <StoryProgress reviewing={!!job.currentStep} />
+              )}
+              <p>It’s safe to leave. Find your book in My Books when you’re ready.</p>
+            </div>
+          ) : (
+            <>
+              {job?.error && <p role="alert">{job.error}</p>}
+              {size === "1K" && <p>Test renders use 1K images. OpenAI API charges still apply.</p>}
+              <button type="button" className={p.primary} disabled={loading} onClick={generate}>
+                {loading
+                  ? "Starting…"
+                  : job?.error
+                    ? "Resume"
+                    : drawing
+                      ? "Continue illustrating"
+                      : "Write my story"}
+              </button>
+              {error && <p role="alert">{error}</p>}
+            </>
+          )}
+        </section>
       </div>
-    </div>
+    </BookWorkspace>
   );
 }

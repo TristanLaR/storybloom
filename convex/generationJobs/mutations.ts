@@ -1,4 +1,5 @@
 import { internalMutation, mutation } from "../_generated/server";
+import { getAuthenticatedUser, verifyBookOwnership } from "../lib/authHelpers";
 import { v } from "convex/values";
 
 export const createGenerationJob = internalMutation({
@@ -48,7 +49,7 @@ export const completeGenerationJob = internalMutation({
   handler: async (ctx, args) => {
     await ctx.db.patch(args.jobId, {
       status: args.status,
-      progress: args.status === "completed" ? 100 : undefined,
+      ...(args.status === "completed" ? { progress: 100 } : {}),
       error: args.error,
       completedAt: Date.now(),
     });
@@ -65,10 +66,13 @@ export const cancelGenerationJob = mutation({
       throw new Error("Job not found");
     }
 
+    await verifyBookOwnership(ctx, job.bookId, await getAuthenticatedUser(ctx));
+    if (job.type !== "story") throw new Error("Wait for the current revision to finish.");
     if (job.status === "completed" || job.status === "failed") {
       throw new Error("Cannot cancel a completed or failed job");
     }
 
+    await ctx.db.patch(job.bookId, { status: "setup", updatedAt: Date.now() });
     await ctx.db.patch(args.jobId, {
       status: "failed",
       error: "Cancelled by user",

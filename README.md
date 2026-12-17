@@ -2,6 +2,8 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Getting Started
 
+For an existing local StoryBloom account database, run `npm run dev:backend` in its own terminal if Convex is stopped. The command uses Node 26 via `npx` for Convex only and leaves your system Node version unchanged. It reuses the local deployment selected in `.env.local` and serves the API on port 3240 and HTTP actions on 3241. Keep `NEXT_PUBLIC_CONVEX_URL=http://127.0.0.1:3240` for this setup. Local accounts and books are separate from Convex Cloud. A new deployment needs its own Convex Auth keys and site URL before sign-up works.
+
 First, run the development server:
 
 ```bash

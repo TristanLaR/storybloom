@@ -1,9 +1,13 @@
+import { verifyLuluSignature, jobEvent } from "./lulu/events";
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
-import * as crypto from "crypto";
+import { auth } from "./auth";
 
 const http = httpRouter();
+
+// Add Convex Auth HTTP routes
+auth.addHttpRoutes(http);
 
 // Stripe webhook handler
 http.route({
@@ -29,112 +33,34 @@ http.route({
       });
     } catch (error) {
       console.error("Stripe webhook error:", error);
-      return new Response(
-        JSON.stringify({ error: (error as Error).message }),
-        { status: 400, headers: { "Content-Type": "application/json" } }
-      );
+      return new Response(JSON.stringify({ error: (error as Error).message }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
     }
   }),
 });
 
-// Lulu webhook signature verification helper
-function verifyLuluWebhookSignature(
-  payload: string,
-  signature: string | null,
-  secret: string
-): boolean {
-  if (!signature) {
-    return false;
-  }
-
-  try {
-    // Lulu uses HMAC-SHA256 for webhook signatures
-    const expectedSignature = crypto
-      .createHmac("sha256", secret)
-      .update(payload)
-      .digest("hex");
-
-    // Use timing-safe comparison to prevent timing attacks
-    return crypto.timingSafeEqual(
-      Buffer.from(signature),
-      Buffer.from(expectedSignature)
-    );
-  } catch {
-    return false;
-  }
-}
-
-// Lulu webhook handler
+// Verify the exact body before parsing. Only sandbox jobs owned by this app can change.
 http.route({
   path: "/lulu-webhook",
   method: "POST",
   handler: httpAction(async (ctx, request) => {
-    const payload = await request.text();
-    const signature = request.headers.get("x-lulu-signature");
-
-    // Verify webhook signature
-    const webhookSecret = process.env.LULU_WEBHOOK_SECRET;
-    if (!webhookSecret) {
-      console.error("LULU_WEBHOOK_SECRET not configured");
-      return new Response(
-        JSON.stringify({ error: "Webhook not configured" }),
-        { status: 500, headers: { "Content-Type": "application/json" } }
-      );
-    }
-
-    if (!verifyLuluWebhookSignature(payload, signature, webhookSecret)) {
-      console.error("Invalid Lulu webhook signature");
-      return new Response(
-        JSON.stringify({ error: "Invalid signature" }),
-        { status: 401, headers: { "Content-Type": "application/json" } }
-      );
-    }
-
-    let body: {
-      event_type?: string;
-      print_job_id?: number;
-      timestamp?: string;
-      data?: unknown;
-    };
-
+    const secret = process.env.LULU_SANDBOX_SECRET?.trim();
+    if (!secret) return new Response("Webhook is disabled", { status: 503 });
+    const body = await request.arrayBuffer();
+    if (!(await verifyLuluSignature(body, request.headers.get("Lulu-HMAC-SHA256"), secret)))
+      return new Response("Invalid signature", { status: 401 });
+    let message;
     try {
-      body = JSON.parse(payload);
+      message = JSON.parse(new TextDecoder().decode(body));
     } catch {
-      return new Response(
-        JSON.stringify({ error: "Invalid JSON payload" }),
-        { status: 400, headers: { "Content-Type": "application/json" } }
-      );
+      return new Response("Invalid JSON", { status: 400 });
     }
-
-    // Validate the webhook payload structure
-    if (!body.event_type || !body.print_job_id) {
-      return new Response(
-        JSON.stringify({ error: "Invalid webhook payload" }),
-        { status: 400, headers: { "Content-Type": "application/json" } }
-      );
-    }
-
-    try {
-      const result = await ctx.runAction(internal.lulu.actions.processLuluWebhook, {
-        event: {
-          event_type: body.event_type,
-          print_job_id: body.print_job_id,
-          timestamp: body.timestamp || new Date().toISOString(),
-          data: body.data,
-        },
-      });
-
-      return new Response(JSON.stringify(result), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      });
-    } catch (error) {
-      console.error("Lulu webhook error:", error);
-      return new Response(
-        JSON.stringify({ error: (error as Error).message }),
-        { status: 500, headers: { "Content-Type": "application/json" } }
-      );
-    }
+    if (message?.topic !== "PRINT_JOB_STATUS_CHANGED") return new Response(null, { status: 204 });
+    const event = jobEvent(message.data);
+    if (event) await ctx.runMutation(internal.orders.mutations.applyLuluStatus, event);
+    return new Response(null, { status: 204 });
   }),
 });
 
@@ -143,10 +69,10 @@ http.route({
   path: "/health",
   method: "GET",
   handler: httpAction(async () => {
-    return new Response(
-      JSON.stringify({ status: "ok", timestamp: new Date().toISOString() }),
-      { status: 200, headers: { "Content-Type": "application/json" } }
-    );
+    return new Response(JSON.stringify({ status: "ok", timestamp: new Date().toISOString() }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
   }),
 });
 

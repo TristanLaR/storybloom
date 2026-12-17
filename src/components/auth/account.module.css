@@ -1,0 +1,152 @@
+.shell > div[aria-hidden="true"] img {
+  display: none;
+}
+.shell > div[aria-hidden="true"] > svg {
+  top: 5.5rem;
+  left: -2rem;
+}
+.account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(23rem, 45vw, 30rem);
+  align-items: center;
+  gap: clamp(3rem, 7vw, 6rem);
+  width: min(88%, 66rem);
+  margin: auto;
+  padding: clamp(2rem, 6vh, 4.5rem) 0 clamp(3rem, 8vh, 6rem);
+}
+.scene {
+  position: relative;
+  isolation: isolate;
+  padding: 0 2% 2%;
+}
+.arch {
+  overflow: hidden;
+  border-radius: 50% 50% 1.2rem 1.2rem / 44.44% 44.44% 1.2rem 1.2rem;
+  aspect-ratio: 8 / 9;
+  outline: 2px dashed #d8b67e;
+  outline-offset: 0.7rem;
+  position: relative;
+  background: #fae2aa;
+}
+.arch img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.arch img[src$="signup-flight.webp"] {
+  object-position: 50% 44%;
+}
+.scene > img,
+.scene > svg {
+  position: absolute;
+  pointer-events: none;
+}
+.scene > img {
+  width: 41%;
+  height: auto;
+  bottom: -7%;
+}
+.scene > img:first-of-type {
+  left: -11%;
+  transform: rotate(6deg);
+}
+.scene > img:last-of-type {
+  right: -12%;
+  transform: rotate(-8deg);
+}
+.scene > svg {
+  color: #ffb529;
+  right: 1%;
+  top: 5%;
+  width: 13%;
+  transform: rotate(17deg);
+}
+.form {
+  padding: clamp(1.6rem, 3.3vw, 2.65rem);
+  min-width: 0;
+}
+.account .form h1 {
+  font-size: clamp(1.8rem, 3.4vw, 2.24rem);
+}
+.account .form h1 svg {
+  width: 0.66em;
+}
+.form > div:first-child {
+  margin-bottom: 1.55rem;
+}
+.form > div:first-child p {
+  font-size: 1rem;
+  margin-top: 0.55rem;
+}
+.form form {
+  display: grid;
+  gap: 1.1rem;
+}
+.form form a,
+.form summary {
+  color: #12665a;
+  text-decoration: underline dashed #92bfb6;
+  text-underline-offset: 0.23em;
+  font-weight: 800;
+}
+.form summary {
+  font-size: 0.92rem;
+  text-align: right;
+  list-style: none;
+}
+.form details p,
+.terms {
+  color: var(--color-body);
+  font-size: 0.92rem;
+  line-height: 1.55;
+}
+.form details p {
+  margin-top: 0.75rem;
+}
+.form [role="alert"] {
+  color: #a52c19;
+}
+.switch {
+  text-align: center;
+  border-top: 2px dashed var(--border);
+  margin: 1.7rem 0 0;
+  padding-top: 1.28rem;
+  font-size: 0.99rem;
+  color: var(--color-body);
+}
+@media (max-width: 800px) {
+  .account {
+    grid-template-columns: 1fr;
+    max-width: 30rem;
+    gap: 0;
+    padding-top: 0.4rem;
+    width: 92%;
+  }
+  .scene {
+    width: 9.5rem;
+    margin: 0 auto -1.3rem;
+    z-index: 1;
+  }
+  .arch {
+    aspect-ratio: 1.45;
+    border-radius: 50% 50% 0 0 / 65% 65% 0 0;
+    outline-offset: 0.25rem;
+  }
+  .arch img {
+    object-position: 50% 48%;
+  }
+  .scene > img {
+    width: 34%;
+  }
+  .form {
+    padding: 2.55rem 1.45rem 1.75rem;
+  }
+}
+@media (max-width: 380px) {
+  .account .form h1 svg {
+    display: none;
+  }
+  .form {
+    padding-inline: 1rem;
+  }
+}

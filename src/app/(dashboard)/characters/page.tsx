@@ -1,388 +1,418 @@
 "use client";
-
-import { useState } from "react";
-import { useQuery, useMutation } from "convex/react";
+import Image from "next/image";
+import { useState, type FormEvent } from "react";
+import { useQuery, useMutation, useAction } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { Button } from "@/components/ui/button";
-import Link from "next/link";
-import { cn } from "@/lib/utils";
-
-interface CharacterTemplate {
-  _id: string;
-  name: string;
-  role: "main" | "supporting";
-  description: string;
-  referenceImageId?: string;
-  imagePreview?: string;
-  createdAt: number;
-  updatedAt: number;
-}
-
-function CharacterCard({
-  character,
-  onEdit,
-  onDelete,
-}: {
-  character: CharacterTemplate;
-  onEdit: (char: CharacterTemplate) => void;
-  onDelete: (id: string) => void;
-}) {
-  return (
-    <div className="flex items-start gap-4 p-5 bg-white border-2 border-gray-100 rounded-2xl hover:border-primary-200 hover:shadow-md transition-all group">
-      <div className="w-20 h-20 rounded-xl overflow-hidden bg-gradient-to-br from-primary-100 to-accent-100 flex-shrink-0 shadow-sm">
-        {character.imagePreview ? (
-          <img
-            src={character.imagePreview}
-            alt={character.name}
-            className="w-full h-full object-cover"
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center">
-            <span className="text-3xl">👤</span>
-          </div>
-        )}
-      </div>
-      <div className="flex-1 min-w-0">
-        <div className="flex items-start justify-between">
-          <div>
-            <h3 className="font-bold text-gray-900 text-lg">{character.name}</h3>
-            <span
-              className={cn(
-                "inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-full mt-2",
-                character.role === "main"
-                  ? "bg-gradient-to-r from-primary-100 to-accent-100 text-primary-700"
-                  : "bg-gray-100 text-gray-600"
-              )}
-            >
-              {character.role === "main" ? "⭐ Main Character" : "Supporting"}
-            </span>
-          </div>
-          <div className="flex gap-1 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
-            <button
-              onClick={() => onEdit(character)}
-              className="p-2 text-gray-400 hover:text-primary-600 rounded-xl hover:bg-primary-50 transition-colors"
-            >
-              <span className="text-lg">✏️</span>
-            </button>
-            <button
-              onClick={() => onDelete(character._id)}
-              className="p-2 text-gray-400 hover:text-red-600 rounded-xl hover:bg-red-50 transition-colors"
-            >
-              <span className="text-lg">🗑️</span>
-            </button>
-          </div>
-        </div>
-        {character.description && (
-          <p className="text-sm text-gray-600 mt-2 line-clamp-2">
-            {character.description}
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
+import { Input, Textarea } from "@/components/ui/input";
+import { Icon } from "@/components/wizard/planner/icons";
+import { newPerson, type Person } from "@/components/wizard/planner/plan";
+import { IllustrationDetails, PhotoPicker } from "@/components/wizard/planner/reference-photos";
+import { AddCharacterButton, Heading, Loading } from "@/components/storybook/elements";
+import {
+  Artwork,
+  CharacterCard,
+  CharacterNotes,
+  isPainting,
+  portraitStatus,
+} from "@/components/storybook/character-card";
+import { type SavedCharacter, characterInput } from "@/components/storybook/characters";
+import { Dialog, RemoveDialog } from "@/components/storybook/dialog";
+import s from "@/components/storybook/story.module.css";
+import l from "@/components/storybook/library.module.css";
 
 export default function CharactersPage() {
-  const characters = useQuery(api.characters.queries.getUserCharacterTemplates) || [];
-  const createTemplate = useMutation(api.characters.mutations.createCharacterTemplate);
-  const updateTemplate = useMutation(api.characters.mutations.updateCharacterTemplate);
-  const deleteTemplate = useMutation(api.characters.mutations.deleteCharacterTemplate);
+  const cast = useQuery(api.characters.queries.getUserCharacterTemplates);
+  const user = useQuery(api.auth.currentUser);
+  const dismiss = useMutation(api.characters.mutations.dismissGuide);
+  const saveTemplate = useAction(api.characters.mutations.saveTemplate);
+  const editDetails = useMutation(api.characters.mutations.editTemplateDetails);
+  const paint = useMutation(api.characters.mutations.requestPortrait);
+  const remove = useMutation(api.characters.mutations.deleteCharacterTemplate);
+  const [editing, setEditing] = useState<Person>();
+  const [portraitId, setPortraitId] = useState<SavedCharacter["_id"]>();
+  const portrait = cast?.find((entry) => entry._id === portraitId);
+  const [deleting, setDeleting] = useState<SavedCharacter>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [showHelp, setShowHelp] = useState(false);
+  const guide = showHelp || !user?.seenCharacterGuide;
+  const current = cast?.find((c) => c._id === editing?.templateId);
 
-  const [isFormOpen, setIsFormOpen] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [formData, setFormData] = useState<Partial<CharacterTemplate>>({
-    name: "",
-    role: "main",
-    description: "",
-  });
-  const [imagePreview, setImagePreview] = useState<string | undefined>();
-  const [error, setError] = useState<string | null>(null);
+  const hasPhotos = !!(current?.photoUrls.length || editing?.photo);
+  function close() {
+    setEditing(undefined);
+    setDeleting(undefined);
+    setPortraitId(undefined);
+    setError("");
+  }
+  function viewPortrait(entry: SavedCharacter) {
+    setError("");
+    setPortraitId(entry._id);
+  }
+  function hideGuide() {
+    setShowHelp(false);
+    if (!user?.seenCharacterGuide)
+      void dismiss({}).catch(() => setError("We couldn’t save your guide preference."));
+  }
+  function edit(entry: SavedCharacter) {
+    setPortraitId(undefined);
+    setError("");
+    setEditing({
+      ...newPerson(),
+      templateId: entry._id,
+      name: entry.name,
+      age: entry.age,
+      pronouns: entry.pronouns,
+      appearance: entry.appearance ?? "",
+      illustrationNotes: entry.illustrationNotes,
+      description: entry.description,
+    });
+  }
 
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        setImagePreview(reader.result as string);
-      };
-      reader.readAsDataURL(file);
-    }
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formData.name) return;
-
-    setIsLoading(true);
-    setError(null);
-
+  async function requestPortrait(entry: SavedCharacter) {
+    setError("");
+    setBusy(true);
     try {
-      if (editingId) {
-        await updateTemplate({
-          templateId: editingId as any,
-          name: formData.name,
-          role: formData.role,
-          description: formData.description,
+      await paint({ templateId: entry._id, restyle: !!entry.portraitId });
+      setPortraitId(undefined);
+    } catch {
+      setError("We couldn’t start the portrait. Please try again later.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !editing) return;
+    if (!editing.name.trim()) return setError("Give this character a name.");
+    if (editing.templateId && !current)
+      return setError("This character is no longer in your collection.");
+    setBusy(true);
+    setError("");
+    try {
+      const reader = { age: editing.age ?? "", pronouns: editing.pronouns ?? "" };
+      if (current) {
+        await editDetails({
+          ...reader,
+          templateId: current._id,
+          name: editing.name,
+          description: editing.description,
+          appearance: editing.appearance,
+          illustrationNotes: editing.illustrationNotes?.trim() || undefined,
         });
       } else {
-        await createTemplate({
-          name: formData.name || "",
-          role: formData.role || "main",
-          description: formData.description || "",
+        await saveTemplate({
+          ...(await characterInput(editing)),
+          ...reader,
+          draftKey: editing.draftKey,
+          paint: true,
         });
       }
-
-      setFormData({ name: "", role: "main", description: "" });
-      setImagePreview(undefined);
-      setEditingId(null);
-      setIsFormOpen(false);
-    } catch (err) {
-      console.error("Failed to save character:", err);
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Failed to save character. Please try again."
-      );
+      close();
+    } catch {
+      setError("We couldn’t save this character. Check the photos and try again.");
     } finally {
-      setIsLoading(false);
+      setBusy(false);
     }
-  };
-
-  const handleEdit = (character: CharacterTemplate) => {
-    setEditingId(character._id);
-    setFormData(character);
-    setImagePreview(character.imagePreview);
-    setIsFormOpen(true);
-  };
-
-  const handleDelete = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this character?")) return;
-
+  }
+  async function confirm() {
+    if (!deleting || busy) return;
+    setBusy(true);
+    setError("");
     try {
-      await deleteTemplate({ templateId: id as any });
-    } catch (err) {
-      console.error("Failed to delete character:", err);
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Failed to delete character. Please try again."
-      );
+      await remove({ templateId: deleting._id });
+      close();
+    } catch {
+      setError("We couldn’t delete this character. Please try again.");
+    } finally {
+      setBusy(false);
     }
-  };
-
-  const handleCancel = () => {
-    setEditingId(null);
-    setFormData({ name: "", role: "main", description: "" });
-    setImagePreview(undefined);
-    setIsFormOpen(false);
-  };
-
+  }
+  if (!cast || user === undefined) return <Loading>Finding your characters…</Loading>;
   return (
-    <div className="space-y-8">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-3 mb-2">
-            <div className="w-12 h-12 rounded-xl bg-gradient-to-br from-primary-100 to-accent-100 flex items-center justify-center">
-              <span className="text-2xl">👥</span>
+    <>
+      <div className={cast.length && !guide ? l.galleryHeader : undefined}>
+        <Heading
+          intro={
+            cast.length
+              ? "Choose a portrait to see the details or make changes."
+              : "Save the little details you want to bring into your next book."
+          }
+        >
+          My characters
+        </Heading>
+        <div className={l.welcome} data-guide={guide}>
+          {guide && (
+            <div className={l.instructions}>
+              <h2 className={s.title}>Who’s coming along?</h2>
+              <p>
+                Start with your child, the family pet or a favorite stuffy. Give them a name, add a
+                few photos or describe how they look, then share a little quirk. We’ll paint a
+                watercolor portrait for their card.
+              </p>
+              <p>
+                Pick them from <strong>My characters</strong> when you make a book. You choose who
+                leads each adventure.
+              </p>
+              <button
+                type="button"
+                className={s.close}
+                aria-label="Dismiss character guide"
+                onClick={hideGuide}
+              >
+                <Icon name="close" />
+              </button>
             </div>
-            <h1 className="text-display text-4xl text-gray-900">My Characters</h1>
+          )}
+          <div>
+            <AddCharacterButton
+              disabled={busy}
+              onClick={() => {
+                if (guide) hideGuide();
+                setError("");
+                setEditing({ ...newPerson(), draftKey: crypto.randomUUID() });
+              }}
+            />
+            {!guide && (
+              <button className={s.link + " " + l.guideLink} onClick={() => setShowHelp(true)}>
+                How does this work?
+              </button>
+            )}
           </div>
-          <p className="text-gray-600 text-lg">
-            Create and manage character templates to reuse across your stories ✨
-          </p>
         </div>
-        <Link href="/dashboard">
-          <Button variant="ghost">
-            ← Back to Dashboard
-          </Button>
-        </Link>
       </div>
-
-      {/* Error Message */}
-      {error && (
-        <div className="flex items-start gap-3 p-4 rounded-2xl bg-red-50 border border-red-200">
-          <span className="text-xl">⚠️</span>
-          <p className="text-sm text-red-700">{error}</p>
-        </div>
+      {error && !editing && !deleting && !portrait && (
+        <p className={l.error} role="alert">
+          {error}
+        </p>
       )}
-
-      {/* Create Character Form */}
-      {isFormOpen ? (
-        <div className="bg-white/80 backdrop-blur-sm rounded-3xl shadow-xl border border-white/50 p-6 sm:p-8">
-          <div className="flex items-center gap-2 mb-6">
-            <span className="text-2xl">{editingId ? "✏️" : "✨"}</span>
-            <h2 className="text-xl font-bold text-gray-900">
-              {editingId ? "Edit Character" : "Create New Character"}
-            </h2>
-          </div>
-
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div className="flex gap-6">
-              {/* Image Upload */}
-              <div className="flex-shrink-0">
-                <label className="block w-28 h-28 rounded-2xl border-2 border-dashed border-gray-300 hover:border-primary-400 cursor-pointer overflow-hidden bg-gradient-to-br from-gray-50 to-white transition-colors">
-                  {imagePreview ? (
-                    <img
-                      src={imagePreview}
-                      alt="Preview"
-                      className="w-full h-full object-cover"
-                    />
+      <div className={l.cast}>
+        {cast.map((character) => (
+          <CharacterCard
+            key={character._id}
+            heading="h2"
+            character={character}
+            aria-label={"View portrait of " + character.name}
+            aria-haspopup="dialog"
+            onClick={() => viewPortrait(character)}
+          />
+        ))}
+      </div>
+      {portrait && (
+        <Dialog
+          title={portrait.name}
+          busy={busy}
+          onCancel={close}
+          art={
+            <div className={l.fullPortrait}>
+              <Artwork character={portrait} />
+            </div>
+          }
+        >
+          <div className={l.profile}>
+            <CharacterNotes character={portrait} />
+            <div className={l.actions}>
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={"Edit details for " + portrait.name}
+                onClick={() => edit(portrait)}
+              >
+                <Icon name="edit" size={17} /> Edit details
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                aria-label={"Delete " + portrait.name}
+                onClick={() => {
+                  setError("");
+                  setPortraitId(undefined);
+                  setDeleting(portrait);
+                }}
+              >
+                Delete
+              </button>
+            </div>
+            {portrait.portraitStatus && <p role="status">{portraitStatus(portrait)}</p>}
+            {error && (
+              <p className={l.error} role="alert">
+                {error}
+              </p>
+            )}
+            {!isPainting(portrait) &&
+              portrait.portraitStyle !== "storybook-solo" &&
+              !!(
+                portrait.photoUrls.length ||
+                (!portrait.portraitStyle && (portrait.appearance || portrait.illustrationNotes))
+              ) && (
+                <div className={l.paintPrompt}>
+                  {!portrait.portraitId ? (
+                    <p>
+                      Use the saved name, details and any photos to paint a portrait with OpenAI.
+                    </p>
+                  ) : portrait.portraitStyle === "storybook" ? (
+                    <p>
+                      Someone else in the picture? OpenAI can paint <strong>{portrait.name}</strong>{" "}
+                      alone from the saved photos and details. This replaces the portrait and keeps
+                      your books the same.
+                    </p>
                   ) : (
-                    <div className="w-full h-full flex flex-col items-center justify-center">
-                      <span className="text-3xl mb-1">📸</span>
-                      <span className="text-xs text-gray-500">Add Photo</span>
+                    <div className={l.restyle}>
+                      <Image
+                        unoptimized
+                        src="/storybloom/portrait.webp"
+                        width={88}
+                        height={88}
+                        alt="Example cartoon style"
+                      />
+                      <p>
+                        Want a more playful cartoon? OpenAI will use the saved references to replace
+                        this portrait. Your books stay the same.
+                      </p>
                     </div>
                   )}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleImageChange}
-                    className="hidden"
-                  />
-                </label>
-              </div>
-
-              {/* Form Fields */}
-              <div className="flex-1 space-y-4">
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Character Name
-                  </label>
-                  <input
-                    type="text"
-                    placeholder="e.g., Luna the Adventure Cat"
-                    value={formData.name || ""}
-                    onChange={(e) =>
-                      setFormData({ ...formData, name: e.target.value })
-                    }
-                    className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 font-medium transition-all"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-2">
-                    Character Role
-                  </label>
-                  <div className="flex gap-3">
-                    <button
+                  <div className={s.dialogActions}>
+                    {portrait.portraitId && (
+                      <Button type="button" variant="ghost" disabled={busy} onClick={close}>
+                        Keep this one
+                      </Button>
+                    )}
+                    <Button
                       type="button"
-                      onClick={() => setFormData({ ...formData, role: "main" })}
-                      className={cn(
-                        "flex items-center gap-2 px-4 py-2.5 rounded-xl border-2 transition-all",
-                        formData.role === "main"
-                          ? "border-primary-500 bg-primary-50 text-primary-700"
-                          : "border-gray-200 text-gray-700 hover:border-gray-300"
-                      )}
+                      isLoading={busy}
+                      onClick={() => requestPortrait(portrait)}
                     >
-                      <span>⭐</span>
-                      <span className="text-sm font-medium">Main Character</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setFormData({ ...formData, role: "supporting" })}
-                      className={cn(
-                        "flex items-center gap-2 px-4 py-2.5 rounded-xl border-2 transition-all",
-                        formData.role === "supporting"
-                          ? "border-primary-500 bg-primary-50 text-primary-700"
-                          : "border-gray-200 text-gray-700 hover:border-gray-300"
-                      )}
-                    >
-                      <span>👥</span>
-                      <span className="text-sm font-medium">Supporting</span>
-                    </button>
+                      {portrait.portraitId
+                        ? portrait.portraitStyle === "storybook"
+                          ? "Paint solo portrait"
+                          : "Repaint as a cartoon"
+                        : portrait.portraitStatus
+                          ? "Try portrait again"
+                          : "Paint portrait"}
+                    </Button>
                   </div>
                 </div>
+              )}
+          </div>
+        </Dialog>
+      )}
+      {editing && (
+        <Dialog
+          title={editing.templateId ? "Edit details" : "Meet someone new"}
+          busy={busy}
+          onCancel={close}
+        >
+          <form className={l.create} onSubmit={save}>
+            <fieldset disabled={busy}>
+              {!editing.templateId && (
+                <div className={l.newPhotos}>
+                  <PhotoPicker
+                    label="Character"
+                    person={editing}
+                    change={(patch) => setEditing({ ...editing, ...patch })}
+                    solo
+                  />
+                </div>
+              )}
+              <div className={l.characterFields}>
+                <Input
+                  label="Name or nickname"
+                  name="name"
+                  value={editing.name}
+                  maxLength={40}
+                  onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                  placeholder="Lennon"
+                  required
+                />
+                <div className={l.agePair}>
+                  <Input
+                    label="Age (optional)"
+                    value={editing.age ?? ""}
+                    onChange={(e) => setEditing({ ...editing, age: e.target.value })}
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={120}
+                    step={1}
+                    placeholder="Age in years"
+                  />
+                  <label>
+                    Pronouns
+                    <select
+                      value={editing.pronouns ?? ""}
+                      onChange={(e) => setEditing({ ...editing, pronouns: e.target.value })}
+                    >
+                      <option value="">Use name</option>
+                      {["She / her", "He / him", "They / them"].map((option) => (
+                        <option key={option}>{option}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <Input
+                  label={
+                    hasPhotos
+                      ? "Who should we pick out of the photo? (optional)"
+                      : "What do they look like? (optional)"
+                  }
+                  value={editing.photo ? (editing.photoNotes ?? "") : editing.appearance}
+                  onChange={(e) =>
+                    setEditing({
+                      ...editing,
+                      [editing.photo ? "photoNotes" : "appearance"]: e.target.value,
+                    })
+                  }
+                  maxLength={hasPhotos ? 160 : 400}
+                  placeholder={
+                    hasPhotos
+                      ? "The child on the left with round glasses…"
+                      : "Brown curls, freckles, round glasses…"
+                  }
+                />
+                <IllustrationDetails
+                  value={editing.illustrationNotes}
+                  hasPhotos={hasPhotos}
+                  onChange={(illustrationNotes) => setEditing({ ...editing, illustrationNotes })}
+                />
+                <Textarea
+                  label="What makes them special?"
+                  rows={2}
+                  maxLength={500}
+                  value={editing.description}
+                  onChange={(e) => setEditing({ ...editing, description: e.target.value })}
+                  placeholder="Loves dinosaurs and makes up songs on the way to school…"
+                />
               </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Description
-              </label>
-              <textarea
-                placeholder="Describe this character's personality, appearance, and traits..."
-                value={formData.description || ""}
-                onChange={(e) =>
-                  setFormData({ ...formData, description: e.target.value })
-                }
-                rows={4}
-                className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition-all"
-              />
-            </div>
-
-            <div className="flex gap-3 justify-end pt-4 border-t border-gray-100">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={handleCancel}
-                disabled={isLoading}
-              >
+            </fieldset>
+            <p className={l.portraitNotice}>
+              {editing.templateId
+                ? "Changes apply to future books. The photos and portrait stay the same."
+                : "OpenAI uses the character’s name, details and any photos to paint one portrait. You can edit the text later."}
+            </p>
+            {error && <p role="alert">{error}</p>}
+            <div className={s.dialogActions}>
+              <Button type="button" variant="ghost" disabled={busy} onClick={close}>
                 Cancel
               </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                disabled={!formData.name || isLoading}
-                isLoading={isLoading}
-              >
-                {editingId ? "Save Changes" : "Create Character"}
+              <Button type="submit" isLoading={busy}>
+                {editing.templateId ? "Save changes" : "Add character"}
               </Button>
             </div>
           </form>
-        </div>
-      ) : (
-        <button
-          onClick={() => setIsFormOpen(true)}
-          className="w-full p-8 border-2 border-dashed border-gray-300 rounded-3xl text-gray-500 hover:border-primary-400 hover:text-primary-600 hover:bg-primary-50 transition-all flex flex-col items-center justify-center gap-3 group"
-        >
-          <div className="w-16 h-16 rounded-2xl bg-gray-100 group-hover:bg-primary-100 flex items-center justify-center transition-colors">
-            <span className="text-3xl">➕</span>
-          </div>
-          <span className="font-semibold text-lg">Create New Character</span>
-          <span className="text-sm text-gray-400">Add a character to reuse in your stories</span>
-        </button>
+        </Dialog>
       )}
-
-      {/* Characters Grid */}
-      {characters.length === 0 && !isFormOpen ? (
-        <div className="text-center py-16">
-          <div className="relative w-32 h-32 mx-auto mb-6">
-            <div className="absolute inset-0 bg-gradient-to-br from-primary-100 to-accent-100 rounded-full animate-pulse" />
-            <div className="absolute inset-4 bg-white rounded-full flex items-center justify-center shadow-inner">
-              <span className="text-5xl">👥</span>
-            </div>
-          </div>
-          <h3 className="text-display text-2xl text-gray-900 mb-2">
-            No characters yet
-          </h3>
-          <p className="text-gray-600 text-lg">
-            Create your first character to get started!
-          </p>
-        </div>
-      ) : (
-        <div className="grid gap-4">
-          {characters.map((character) => (
-            <CharacterCard
-              key={character._id}
-              character={character}
-              onEdit={handleEdit}
-              onDelete={handleDelete}
-            />
-          ))}
-        </div>
+      {deleting && (
+        <RemoveDialog
+          kind="character"
+          name={deleting.name}
+          busy={busy}
+          error={error}
+          onCancel={close}
+          onConfirm={confirm}
+        />
       )}
-
-      {/* Stats */}
-      {characters.length > 0 && (
-        <div className="text-center p-4 bg-gray-50 rounded-2xl">
-          <p className="text-sm text-gray-600">
-            <span className="font-semibold text-primary-600">{characters.length}</span> character{characters.length !== 1 ? 's' : ''} in your library
-          </p>
-        </div>
-      )}
-    </div>
+    </>
   );
 }

@@ -3,48 +3,50 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
+import { useMutation } from "convex/react";
+import { api } from "../../../../convex/_generated/api";
+import type { Id } from "../../../../convex/_generated/dataModel";
+import { PRICING, usd } from "../../../../convex/lib/pricing";
 import { useWizard, type WizardStep } from "../wizard-context";
 
-const GENERATION_FEE = 4.99;
 
-const ART_STYLE_LABELS: Record<string, string> = {
-  watercolor: "Watercolor",
-  cartoon: "Digital Cartoon",
-  classic: "Storybook Classic",
-  whimsical: "Whimsical Fantasy",
-  pastel: "Soft Pastel",
-  bold: "Bold & Colorful",
+
+const ART_STYLE_LABELS: Record<string, { label: string; emoji: string }> = {
+  watercolor: { label: "Watercolor", emoji: "🎨" },
+  cartoon: { label: "Digital Cartoon", emoji: "✨" },
+  classic: { label: "Storybook Classic", emoji: "📚" },
+  whimsical: { label: "Whimsical Fantasy", emoji: "🦄" },
+  pastel: { label: "Soft Pastel", emoji: "🌸" },
+  bold: { label: "Bold & Colorful", emoji: "🌈" },
 };
 
-const MOOD_LABELS: Record<string, string> = {
-  lighthearted: "Lighthearted & Funny",
-  gentle: "Gentle & Calming",
-  exciting: "Exciting & Adventurous",
-  educational: "Educational",
+const MOOD_LABELS: Record<string, { label: string; emoji: string }> = {
+  lighthearted: { label: "Lighthearted & Funny", emoji: "😄" },
+  gentle: { label: "Gentle & Calming", emoji: "🌸" },
+  exciting: { label: "Exciting & Adventurous", emoji: "🚀" },
+  educational: { label: "Educational", emoji: "💡" },
 };
 
-const THEME_CATEGORY_LABELS: Record<string, string> = {
-  adventure: "Adventure",
-  friendship: "Friendship",
-  family: "Family",
-  learning: "Learning",
-  bedtime: "Bedtime",
-  custom: "Custom",
+const THEME_CATEGORY_LABELS: Record<string, { label: string; emoji: string }> = {
+  adventure: { label: "Adventure", emoji: "🗺️" },
+  friendship: { label: "Friendship", emoji: "🤝" },
+  family: { label: "Family", emoji: "👨‍👩‍👧" },
+  learning: { label: "Learning", emoji: "📚" },
+  bedtime: { label: "Bedtime", emoji: "🌙" },
+  custom: { label: "Custom", emoji: "✨" },
 };
 
 function EditButton({
   onClick,
-  label,
 }: {
   onClick: () => void;
-  label: string;
 }) {
   return (
     <button
       onClick={onClick}
-      className="text-primary-600 hover:text-primary-700 text-sm font-medium"
-      aria-label={`Edit ${label}`}
+      className="flex items-center gap-1.5 text-primary-600 hover:text-primary-700 text-sm font-medium px-3 py-1.5 rounded-lg hover:bg-primary-50 transition-colors"
     >
+      <span>✏️</span>
       Edit
     </button>
   );
@@ -52,18 +54,23 @@ function EditButton({
 
 function SummarySection({
   title,
+  emoji,
   onEdit,
   children,
 }: {
   title: string;
+  emoji: string;
   onEdit: () => void;
   children: React.ReactNode;
 }) {
   return (
-    <div className="p-4 bg-gray-50 rounded-xl">
-      <div className="flex items-center justify-between mb-3">
-        <h4 className="font-medium text-gray-900">{title}</h4>
-        <EditButton onClick={onEdit} label={title} />
+    <div className="p-5 bg-white rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-shadow">
+      <div className="flex items-center justify-between mb-4">
+        <div className="flex items-center gap-2">
+          <span className="text-xl">{emoji}</span>
+          <h4 className="font-bold text-gray-900">{title}</h4>
+        </div>
+        <EditButton onClick={onEdit} />
       </div>
       {children}
     </div>
@@ -79,21 +86,41 @@ export function ReviewStep() {
     goToStep(step);
   };
 
+  const [error, setError] = useState("");
+  const create = useMutation(api.books.mutations.createBookWithCharacters);
+  const uploadUrl = useMutation(api.characters.mutations.referenceUpload);
+
   const handleCreateBook = async () => {
+    if (!data.mood || !data.artStyle || isCreating) return;
     setIsCreating(true);
-
-    // For now, simulate creation and redirect
-    // In a real implementation, this would call the Convex mutation
+    setError("");
     try {
-      // Placeholder: Would call createBookWithCharacters mutation here
-      // const result = await createBookWithCharacters({ ... });
-      // router.push(`/book/${result.bookId}/generating`);
-
-      // For now, just simulate a delay and redirect to dashboard
-      await new Promise((resolve) => setTimeout(resolve, 1500));
-      router.push("/dashboard");
-    } catch (error) {
-      console.error("Failed to create book:", error);
+      const characters = await Promise.all(data.characters.map(async (character) => {
+        const file = character.referenceImage;
+        let referenceImageId = character.referenceImageId as Id<"_storage"> | undefined;
+        if (file) {
+          if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 2 * 1024 * 1024) {
+            throw new Error("Choose a JPEG, PNG or WebP photo up to 2 MB per character.");
+          }
+          const response = await fetch(await uploadUrl(), {
+            method: "POST", body: file, headers: { "Content-Type": file.type },
+          });
+          if (!response.ok) throw new Error("Couldn’t upload your photo. Please retry.");
+          referenceImageId = (await response.json()).storageId;
+        }
+        return {
+          name: character.name.trim(), role: character.role,
+          description: character.description?.trim() || character.name.trim(),
+          relationship: character.relationship || undefined, referenceImageId,
+        };
+      }));
+      const { bookId } = await create({
+        ...data, characters, artStyle: data.artStyle, mood: data.mood,
+        authorName: data.authorName?.trim() || undefined,
+      });
+      router.push(`/book/${bookId}/generating`);
+    } catch (err) {
+      setError(err instanceof Error && !err.message.includes("CONVEX") ? err.message : "Couldn’t save your book. Check your details and sign in again if needed.");
       setIsCreating(false);
     }
   };
@@ -104,72 +131,79 @@ export function ReviewStep() {
     data.themeCategory &&
     data.mood &&
     data.artStyle &&
-    data.setting.primary &&
+    data.setting?.primary &&
     data.characters.length > 0;
+
+  const artStyle = data.artStyle ? ART_STYLE_LABELS[data.artStyle] : null;
+  const mood = data.mood ? MOOD_LABELS[data.mood] : null;
+  const themeCategory = data.themeCategory ? THEME_CATEGORY_LABELS[data.themeCategory] : null;
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
-      <p className="text-gray-600 text-center">
-        Review your book details before we start creating your story.
-      </p>
+      <div className="text-center">
+        <p className="text-gray-600 text-lg">
+          Almost there! Review your book details before we start creating magic. ✨
+        </p>
+      </div>
 
       {/* Title & Author */}
-      <SummarySection title="Book Details" onEdit={() => handleEdit("title")}>
-        <dl className="space-y-2 text-sm">
-          <div className="flex justify-between">
-            <dt className="text-gray-500">Title:</dt>
-            <dd className="text-gray-900 font-medium">{data.title}</dd>
+      <SummarySection title="Book Details" emoji="📖" onEdit={() => handleEdit("title")}>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between p-3 bg-gradient-to-r from-primary-50 to-accent-50 rounded-xl">
+            <span className="text-sm text-gray-600">Title</span>
+            <span className="font-bold text-gray-900 text-lg">{data.title || "Not set"}</span>
           </div>
           {data.authorName && (
-            <div className="flex justify-between">
-              <dt className="text-gray-500">Author:</dt>
-              <dd className="text-gray-900">{data.authorName}</dd>
+            <div className="flex items-center justify-between p-3 bg-gray-50 rounded-xl">
+              <span className="text-sm text-gray-600">Author</span>
+              <span className="font-medium text-gray-900">{data.authorName}</span>
             </div>
           )}
-        </dl>
+        </div>
       </SummarySection>
 
       {/* Theme & Mood */}
-      <SummarySection title="Story Theme" onEdit={() => handleEdit("theme")}>
-        <dl className="space-y-2 text-sm">
-          <div className="flex justify-between">
-            <dt className="text-gray-500">Category:</dt>
-            <dd className="text-gray-900">
-              {data.themeCategory
-                ? THEME_CATEGORY_LABELS[data.themeCategory]
-                : "Not set"}
-            </dd>
-          </div>
-          <div className="flex justify-between">
-            <dt className="text-gray-500">Mood:</dt>
-            <dd className="text-gray-900">
-              {data.mood ? MOOD_LABELS[data.mood] : "Not set"}
-            </dd>
+      <SummarySection title="Story Theme" emoji="✨" onEdit={() => handleEdit("theme")}>
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-2">
+            {themeCategory && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-primary-100 text-primary-700 rounded-full text-sm font-medium">
+                <span>{themeCategory.emoji}</span>
+                {themeCategory.label}
+              </span>
+            )}
+            {mood && (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-accent-100 text-accent-700 rounded-full text-sm font-medium">
+                <span>{mood.emoji}</span>
+                {mood.label}
+              </span>
+            )}
           </div>
           {data.theme && (
-            <div className="pt-2 border-t border-gray-200">
-              <dt className="text-gray-500 mb-1">Story Idea:</dt>
-              <dd className="text-gray-900">{data.theme}</dd>
+            <div className="p-3 bg-gray-50 rounded-xl">
+              <span className="text-xs text-gray-500 block mb-1">Story Idea</span>
+              <p className="text-sm text-gray-900">{data.theme}</p>
             </div>
           )}
-        </dl>
+        </div>
       </SummarySection>
 
       {/* Characters */}
       <SummarySection
         title={`Characters (${data.characters.length})`}
+        emoji="👥"
         onEdit={() => handleEdit("characters")}
       >
         {data.characters.length === 0 ? (
-          <p className="text-sm text-gray-500">No characters added</p>
+          <p className="text-sm text-gray-500 italic">No characters added</p>
         ) : (
-          <div className="space-y-3">
+          <div className="flex flex-wrap gap-2">
             {data.characters.map((character) => (
               <div
                 key={character.id}
-                className="flex items-center gap-3 p-2 bg-white rounded-lg"
+                className="flex items-center gap-2 p-2 pr-4 bg-gray-50 rounded-xl"
               >
-                <div className="w-10 h-10 rounded-lg overflow-hidden bg-gray-200 flex-shrink-0">
+                <div className="w-10 h-10 rounded-lg overflow-hidden bg-gradient-to-br from-primary-100 to-accent-100 flex-shrink-0 flex items-center justify-center">
                   {character.referenceImagePreview ? (
                     <img
                       src={character.referenceImagePreview}
@@ -177,29 +211,15 @@ export function ReviewStep() {
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-gray-400">
-                      <svg
-                        className="w-5 h-5"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                      >
-                        <path
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          strokeWidth={2}
-                          d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"
-                        />
-                      </svg>
-                    </div>
+                    <span className="text-lg">👤</span>
                   )}
                 </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-gray-900">
+                <div>
+                  <p className="text-sm font-semibold text-gray-900">
                     {character.name}
                   </p>
                   <p className="text-xs text-gray-500">
-                    {character.role === "main" ? "Main Character" : "Supporting"}
+                    {character.role === "main" ? "⭐ Main" : "Supporting"}
                   </p>
                 </div>
               </div>
@@ -209,78 +229,92 @@ export function ReviewStep() {
       </SummarySection>
 
       {/* Setting */}
-      <SummarySection title="Setting" onEdit={() => handleEdit("setting")}>
-        <dl className="space-y-2 text-sm">
-          <div className="flex justify-between">
-            <dt className="text-gray-500">Location:</dt>
-            <dd className="text-gray-900">{data.setting.primary || "Not set"}</dd>
+      <SummarySection title="Setting" emoji="🏰" onEdit={() => handleEdit("theme")}>
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 text-gray-900">
+            <span className="text-lg">📍</span>
+            <span className="font-medium">{data.setting.primary || "Not set"}</span>
           </div>
-          {data.setting.timeOfDay && (
-            <div className="flex justify-between">
-              <dt className="text-gray-500">Time of Day:</dt>
-              <dd className="text-gray-900 capitalize">
+          <div className="flex flex-wrap gap-2">
+            {data.setting.timeOfDay && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-gray-100 text-gray-700 rounded-lg text-xs font-medium capitalize">
+                {data.setting.timeOfDay === "morning" && "🌅"}
+                {data.setting.timeOfDay === "afternoon" && "☀️"}
+                {data.setting.timeOfDay === "evening" && "🌆"}
+                {data.setting.timeOfDay === "night" && "🌙"}
                 {data.setting.timeOfDay}
-              </dd>
-            </div>
-          )}
-          {data.setting.season && (
-            <div className="flex justify-between">
-              <dt className="text-gray-500">Season:</dt>
-              <dd className="text-gray-900 capitalize">{data.setting.season}</dd>
-            </div>
-          )}
+              </span>
+            )}
+            {data.setting.season && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-gray-100 text-gray-700 rounded-lg text-xs font-medium capitalize">
+                {data.setting.season === "spring" && "🌸"}
+                {data.setting.season === "summer" && "🌻"}
+                {data.setting.season === "autumn" && "🍂"}
+                {data.setting.season === "winter" && "❄️"}
+                {data.setting.season}
+              </span>
+            )}
+          </div>
           {data.setting.additionalNotes && (
-            <div className="pt-2 border-t border-gray-200">
-              <dt className="text-gray-500 mb-1">Additional Details:</dt>
-              <dd className="text-gray-900">{data.setting.additionalNotes}</dd>
-            </div>
+            <p className="text-xs text-gray-600 mt-2 italic">
+              {data.setting.additionalNotes}
+            </p>
           )}
-        </dl>
+        </div>
       </SummarySection>
 
       {/* Art Style */}
-      <SummarySection title="Art Style" onEdit={() => handleEdit("style")}>
-        <p className="text-sm text-gray-900">
-          {data.artStyle ? ART_STYLE_LABELS[data.artStyle] : "Not selected"}
-        </p>
+      <SummarySection title="Art Style" emoji="🎨" onEdit={() => handleEdit("style")}>
+        {artStyle ? (
+          <div className="flex items-center gap-3 p-3 bg-gradient-to-r from-primary-50 to-accent-50 rounded-xl">
+            <span className="text-3xl">{artStyle.emoji}</span>
+            <span className="font-bold text-gray-900 text-lg">{artStyle.label}</span>
+          </div>
+        ) : (
+          <p className="text-sm text-gray-500 italic">Not selected</p>
+        )}
       </SummarySection>
 
-      {/* Pricing */}
-      <div className="p-4 bg-primary-50 rounded-xl border border-primary-200">
-        <div className="flex items-center justify-between">
-          <div>
-            <h4 className="font-medium text-gray-900">Generation Fee</h4>
-            <p className="text-sm text-gray-600">
-              One-time fee to create your personalized story
-            </p>
+      {/* Pricing Card */}
+      <div className="p-6 bg-gradient-to-br from-primary-500 to-accent-500 rounded-2xl text-white shadow-lg">
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex items-center gap-2">
+            <span className="text-2xl">✨</span>
+            <h4 className="font-bold text-lg">Digital book</h4>
           </div>
-          <div className="text-2xl font-bold text-primary-700">
-            ${GENERATION_FEE.toFixed(2)}
+          <div className="text-3xl font-bold">
+            {usd(PRICING.generation)}
           </div>
         </div>
+        <p className="text-white/80 text-sm">
+          Includes high-resolution artwork and {PRICING.includedRevisions} illustration revisions. Move and resize cutouts for free. Additional revisions cost {usd(PRICING.regeneration)} each. Prices in USD.
+        </p>
       </div>
 
       {/* Validation Warning */}
       {!isValid && (
-        <p className="text-sm text-amber-600 bg-amber-50 p-3 rounded-lg">
-          Please complete all required fields before creating your book
-        </p>
+        <div className="flex items-start gap-3 p-4 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200">
+          <span className="text-xl">⚠️</span>
+          <p className="text-sm text-amber-700">
+            Please complete all required fields before creating your book
+          </p>
+        </div>
       )}
 
-      {/* Create Button */}
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
       <Button
+        variant="primary"
         onClick={handleCreateBook}
         disabled={!isValid || isCreating}
         isLoading={isCreating}
         className="w-full"
         size="lg"
       >
-        {isCreating ? "Creating Your Book..." : "Create My Book"}
+        {isCreating ? "Saving your book…" : "Save and continue"}
       </Button>
 
       <p className="text-xs text-center text-gray-500">
-        By clicking &quot;Create My Book&quot;, you agree to our terms of service and
-        understand that the generation fee will be charged.
+        No charge until checkout. We send your story details to OpenAI to write and illustrate the book. We also send OpenAI any reference photos you add for the illustrations.
       </p>
     </div>
   );

@@ -35,7 +35,7 @@ Empower parents, educators, and storytellers to create unique, personalized chil
 | Page Count | 24 pages (hardcover minimum) |
 | Paper Type | 80# Coated White |
 | Ink Type | Premium Color |
-| Image Resolution | 300 PPI (minimum) |
+| Image Resolution | 300 PPI print target. Validate separately before offering print. |
 | File Format | PDF |
 | Safety Margin | 0.5 inches from trim edge |
 | Bleed Margin | 0.125 inches on all sides |
@@ -52,8 +52,8 @@ Empower parents, educators, and storytellers to create unique, personalized chil
 | Styling | Tailwind CSS | Utility-first CSS framework |
 | Backend | Convex | Real-time backend, database, file storage |
 | Authentication | Convex Auth | Email/password + OAuth providers |
-| AI (Text) | Google Gemini API | Story generation and text content |
-| AI (Images) | Nano Banana API | Image generation from prompts |
+| AI (Text) | OpenAI Responses API | Structured stories and illustration prompts |
+| AI (Images) | OpenAI Images API | Illustrations, edits and transparent cutouts |
 | Payments | Stripe | Payment processing |
 | Print | Lulu API | Print-on-demand fulfillment |
 | Hosting | Vercel | Frontend deployment |
@@ -96,7 +96,7 @@ Empower parents, educators, and storytellers to create unique, personalized chil
             ┌───────────────────┼───────────────────┐
             ▼                   ▼                   ▼
      ┌─────────────┐     ┌─────────────┐     ┌─────────────┐
-     │   Gemini    │     │ Nano Banana │     │    Lulu     │
+     │   OpenAI    │     │   OpenAI    │     │    Lulu     │
      │   (Text)    │     │  (Images)   │     │   (Print)   │
      └─────────────┘     └─────────────┘     └─────────────┘
 ```
@@ -345,8 +345,10 @@ convex/
 │   └── actions.ts           # generateInteriorPdf, generateCoverPdf
 │
 ├── ai/
-│   ├── gemini.ts            # Gemini API wrapper (story generation)
-│   └── nanoBanana.ts        # Nano Banana API wrapper (image generation)
+│   ├── actions.ts           # Validate, moderate and generate the story
+│   ├── openai.ts            # Server-only OpenAI requests
+│   ├── story.ts             # Structured story and page layout
+│   └── illustrations.ts     # Illustration and editing requests
 │
 ├── webhooks/
 │   ├── stripe.ts            # Stripe webhook handler
@@ -359,114 +361,11 @@ convex/
 
 #### Book Generation Flow
 
-```typescript
-// convex/books/actions.ts
-import { action } from "../_generated/server";
-import { v } from "convex/values";
-import { internal } from "../_generated/api";
-
-export const generateBook = action({
-  args: { bookId: v.id("books") },
-  handler: async (ctx, { bookId }) => {
-    // 1. Get book data with characters
-    const book = await ctx.runQuery(internal.books.queries.getBookWithCharacters, { bookId });
-
-    // 2. Create generation job
-    const jobId = await ctx.runMutation(internal.generationJobs.create, {
-      bookId,
-      type: "story",
-      status: "in_progress",
-    });
-
-    // 3. Generate story text with Gemini
-    const storyResult = await generateStoryWithGemini({
-      theme: book.theme,
-      characters: book.characters,
-      setting: book.setting,
-      mood: book.mood,
-      artStyle: book.artStyle,
-    });
-
-    // 4. Create pages with story content
-    for (const pageData of storyResult.pages) {
-      await ctx.runMutation(internal.pages.mutations.createPage, {
-        bookId,
-        pageNumber: pageData.pageNumber,
-        textContent: pageData.text,
-        imagePrompt: pageData.imagePrompt,
-      });
-    }
-
-    // 5. Update job to images phase
-    await ctx.runMutation(internal.generationJobs.update, {
-      jobId,
-      type: "images",
-      progress: 30,
-    });
-
-    // 6. Generate images with Nano Banana
-    const pages = await ctx.runQuery(internal.pages.queries.getPages, { bookId });
-
-    for (let i = 0; i < pages.length; i++) {
-      const page = pages[i];
-
-      const imageResult = await generateImageWithNanoBanana({
-        prompt: page.imagePrompt,
-        style: book.artStyle,
-        characters: book.characters,
-        dimensions: { width: 2625, height: 2625 }, // 8.75" at 300 PPI
-      });
-
-      // Store image in Convex file storage
-      const imageId = await ctx.storage.store(imageResult.buffer);
-
-      await ctx.runMutation(internal.pages.mutations.updatePageImage, {
-        pageId: page._id,
-        imageId,
-      });
-
-      // Update progress
-      const progress = 30 + Math.round((i + 1) / pages.length * 60);
-      await ctx.runMutation(internal.generationJobs.update, { jobId, progress });
-    }
-
-    // 7. Generate cover
-    await ctx.runMutation(internal.generationJobs.update, {
-      jobId,
-      type: "cover",
-      progress: 90,
-    });
-
-    const coverResult = await generateImageWithNanoBanana({
-      prompt: `Book cover for "${book.title}". ${storyResult.coverPrompt}`,
-      style: book.artStyle,
-      characters: book.characters.filter(c => c.role === "main"),
-      dimensions: { width: 2625, height: 2625 },
-    });
-
-    const coverImageId = await ctx.storage.store(coverResult.buffer);
-
-    await ctx.runMutation(internal.books.mutations.updateBookCover, {
-      bookId,
-      coverImageId,
-    });
-
-    // 8. Complete generation
-    await ctx.runMutation(internal.generationJobs.update, {
-      jobId,
-      status: "completed",
-      progress: 100,
-    });
-
-    await ctx.runMutation(internal.books.mutations.updateBookStatus, {
-      bookId,
-      status: "draft",
-    });
-
-    return { success: true };
-  },
-});
-```
+1. The [render queue](convex/lib/renderQueue.ts) verifies access and reserves a job. A free sample uses existing images in the browser.
+2. The [story action](convex/ai/actions.ts) checks the input and output for inappropriate content. It saves 11 spreads as 22 editable pages, plus a title and a back cover.
+3. The [book worker](convex/books/actions.ts) schedules one illustration at a time. Each spread is split into two square images and [saved atomically](convex/books/internalMutations.ts). A retry reuses completed work.
+4. A separate front cover completes the book. The title page reuses art from the opening scene, and the back cover reuses the final scene. Existing books with individually illustrated pages continue to render one page at a time.
+5. A successful revision uses one credit. Moving or resizing a stored layer is free.
 
 #### PDF Generation
 
@@ -607,189 +506,15 @@ export const generateCoverPdf = action({
 
 ### AI Integration Details
 
-#### Gemini Integration (Story Generation)
+#### Story generation
 
-```typescript
-// convex/ai/gemini.ts
-import { GoogleGenerativeAI } from "@google/generative-ai";
+[Story generation](convex/ai/story.ts) uses GPT-6.2 Sol with medium reasoning, a strict JSON schema and `store: false`. The text request includes story details and character descriptions. Photos are used only in image requests. StoryBloom validates the number of spreads, text lengths and placement before saving. The editor pairs pages 2–3 through 22–23 and reorders both halves together.
 
-const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY!);
+#### Illustrations and edits
 
-interface StoryGenerationParams {
-  theme: string;
-  characters: Array<{
-    name: string;
-    role: "main" | "supporting";
-    description: string;
-  }>;
-  setting: {
-    primary: string;
-    timeOfDay?: string;
-    season?: string;
-  };
-  mood: string;
-  artStyle: string;
-}
+[Image generation](convex/ai/illustrations.ts) uses GPT-Image-2.6 Flare for development and Sunburst for live purchases. New scenes can use character photos and an illustration from the same book as visual references. A targeted edit uses the selected image as its source. New or edited cutouts use transparent PNG. Separating a subject requires an isolation edit and a background repair edit. Both must succeed before the editor replaces the base image or charges a customer revision.
 
-interface StoryResult {
-  pages: Array<{
-    pageNumber: number;
-    text: string;
-    imagePrompt: string;
-  }>;
-  coverPrompt: string;
-}
-
-export async function generateStoryWithGemini(
-  params: StoryGenerationParams
-): Promise<StoryResult> {
-  const model = genAI.getGenerativeModel({ model: "gemini-1.5-pro" });
-
-  const characterDescriptions = params.characters
-    .map(c => `- ${c.name} (${c.role}): ${c.description}`)
-    .join("\n");
-
-  const prompt = `You are a children's book author. Create a 24-page picture book story.
-
-STORY REQUIREMENTS:
-- Theme: ${params.theme}
-- Mood: ${params.mood}
-- Setting: ${params.setting.primary}${params.setting.timeOfDay ? `, ${params.setting.timeOfDay}` : ""}${params.setting.season ? `, ${params.setting.season}` : ""}
-- Art Style: ${params.artStyle}
-
-CHARACTERS:
-${characterDescriptions}
-
-OUTPUT FORMAT (JSON):
-{
-  "pages": [
-    {
-      "pageNumber": 1,
-      "text": "Story text for this page (2-4 sentences, age-appropriate)",
-      "imagePrompt": "Detailed image description for AI generation, include characters by name, setting details, action, mood. Style: ${params.artStyle}"
-    }
-  ],
-  "coverPrompt": "Description for the book cover image"
-}
-
-RULES:
-- Page 1 is the title page (just title and "A story about [main character]")
-- Pages 2-23 are story content
-- Page 24 is "The End" with a closing scene
-- Keep text simple for ages 3-8
-- Each image prompt should be detailed (50-100 words)
-- Maintain character consistency in image prompts
-- Include emotional beats and character growth
-
-Generate the complete 24-page story now:`;
-
-  const result = await model.generateContent(prompt);
-  const response = result.response.text();
-
-  // Parse JSON from response
-  const jsonMatch = response.match(/\{[\s\S]*\}/);
-  if (!jsonMatch) {
-    throw new Error("Failed to parse story generation response");
-  }
-
-  return JSON.parse(jsonMatch[0]) as StoryResult;
-}
-```
-
-#### Nano Banana Integration (Image Generation)
-
-```typescript
-// convex/ai/nanoBanana.ts
-
-interface ImageGenerationParams {
-  prompt: string;
-  style: string;
-  characters: Array<{
-    name: string;
-    aiStylePrompt?: string; // Generated from reference image
-  }>;
-  dimensions: {
-    width: number;
-    height: number;
-  };
-}
-
-interface ImageResult {
-  buffer: ArrayBuffer;
-  url?: string;
-}
-
-export async function generateImageWithNanoBanana(
-  params: ImageGenerationParams
-): Promise<ImageResult> {
-  // Build character consistency context
-  const characterContext = params.characters
-    .filter(c => c.aiStylePrompt)
-    .map(c => `${c.name}: ${c.aiStylePrompt}`)
-    .join("; ");
-
-  const enhancedPrompt = `
-    ${params.prompt}
-
-    Art style: ${params.style} illustration style, children's book art
-    Character references: ${characterContext}
-
-    Requirements:
-    - High quality, 300 DPI print-ready
-    - Vibrant colors suitable for ${params.style} style
-    - Child-friendly, warm, inviting
-    - No text in image
-  `.trim();
-
-  // TODO: Replace with actual Nano Banana API implementation
-  // This is a placeholder interface
-  const response = await fetch(process.env.NANO_BANANA_API_URL!, {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${process.env.NANO_BANANA_API_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      prompt: enhancedPrompt,
-      width: params.dimensions.width,
-      height: params.dimensions.height,
-      format: "png",
-    }),
-  });
-
-  if (!response.ok) {
-    throw new Error(`Nano Banana API error: ${response.statusText}`);
-  }
-
-  const buffer = await response.arrayBuffer();
-  return { buffer };
-}
-
-// Process reference image to extract style prompt for character consistency
-export async function extractCharacterStyle(
-  imageBuffer: ArrayBuffer,
-  description: string
-): Promise<string> {
-  // TODO: Replace with actual Nano Banana API for image analysis
-  // This would analyze the reference image and create a consistent style prompt
-
-  const response = await fetch(`${process.env.NANO_BANANA_API_URL}/analyze`, {
-    method: "POST",
-    headers: {
-      "Authorization": `Bearer ${process.env.NANO_BANANA_API_KEY}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      image: Buffer.from(imageBuffer).toString("base64"),
-      description,
-      task: "extract_character_style",
-    }),
-  });
-
-  const result = await response.json();
-  return result.stylePrompt;
-}
-```
+See [test and paid render settings](DEPLOYMENT.md#test-books-and-paid-books) for sizes, retry behavior and setup.
 
 ### Authentication Configuration
 
@@ -963,9 +688,7 @@ NEXT_PUBLIC_CONVEX_URL=https://your-deployment.convex.cloud
 NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=pk_live_xxx
 
 # Convex Dashboard Environment Variables
-GEMINI_API_KEY=xxx
-NANO_BANANA_API_URL=https://api.nanobanana.com/v1
-NANO_BANANA_API_KEY=xxx
+OPENAI_API_KEY=xxx
 STRIPE_SECRET_KEY=sk_live_xxx
 STRIPE_WEBHOOK_SECRET=whsec_xxx
 LULU_API_KEY=xxx
@@ -998,8 +721,8 @@ APPLE_CLIENT_SECRET=xxx
 │           │                           │                 │    │
 │           ▼                           ▼                 ▼    │
 │  ┌──────────────┐            ┌─────────────┐   ┌───────────┐│
-│  │    Stripe    │            │   Gemini    │   │   Lulu    ││
-│  │  (Payments)  │            │ Nano Banana │   │  (Print)  ││
+│  │    Stripe    │            │   OpenAI    │   │   Lulu    ││
+│  │  (Payments)  │            │ (Text, art) │   │  (Print)  ││
 │  └──────────────┘            └─────────────┘   └───────────┘│
 │                                                              │
 └─────────────────────────────────────────────────────────────┘
@@ -1085,10 +808,8 @@ User selects ONE style applied consistently to all pages:
 #### Step 2: AI Story Generation
 
 **Process:**
-1. System sends all setup data to AI API
-2. AI generates:
-   - Complete story text (24 pages worth)
-   - Page-by-page breakdown with text and image prompts
+1. StoryBloom sends the story details to OpenAI.
+2. OpenAI writes 11 spreads and illustrates each one, plus the front cover.
 3. User sees loading state with progress indicator
 4. Generation completes → User reviews initial draft
 
@@ -1247,7 +968,7 @@ Login → Dashboard (My Books)
 | FR-4.1 | Users can edit text on any page |
 | FR-4.2 | Users can regenerate any page image |
 | FR-4.3 | Users can modify image prompts before regeneration |
-| FR-4.4 | Users can reorder pages via drag-and-drop |
+| FR-4.4 | Users can reorder illustrated spreads via drag-and-drop |
 | FR-4.5 | Users can regenerate book cover |
 | FR-4.6 | Changes auto-save periodically |
 | FR-4.7 | Users can manually save at any time |
@@ -1357,34 +1078,9 @@ books (1) ──────< (many) generationJobs
 
 ## API Integrations
 
-### Google Gemini API
-**Purpose**: Story text generation
+### OpenAI API
 
-| Endpoint | Use Case |
-|----------|----------|
-| `generateContent` | Generate 24-page story with text and image prompts |
-
-**Key Features**:
-- Gemini 1.5 Pro model for high-quality narrative generation
-- Structured JSON output for easy parsing
-- Character and theme-aware story creation
-
-**Implementation**: `convex/ai/gemini.ts`
-
-### Nano Banana API
-**Purpose**: Image generation
-
-| Endpoint | Use Case |
-|----------|----------|
-| `/generate` | Create illustrations from text prompts |
-| `/analyze` | Extract character style from reference images |
-
-**Key Features**:
-- High-resolution output (2625x2625px for 300 PPI at 8.75")
-- Style consistency via character style prompts
-- Multiple art style support
-
-**Implementation**: `convex/ai/nanoBanana.ts`
+Use the server-side [OpenAI client](convex/ai/openai.ts) with `OPENAI_API_KEY` in Convex. The [Responses API](https://developers.openai.com/api/docs/guides/structured-outputs) supplies story text. The [Images API](https://developers.openai.com/api/docs/guides/image-generation) supplies art, reference-guided illustrations and targeted edits.
 
 ### Lulu Print API
 **Purpose**: Print-on-demand fulfillment
@@ -1517,4 +1213,4 @@ Key requirements for StoryBloom:
 | Version | Date | Author | Changes |
 |---------|------|--------|---------|
 | 1.0 | 2025-01-16 | - | Initial PRD |
-| 1.1 | 2025-01-16 | - | Added detailed technical architecture: Convex backend, Gemini/Nano Banana AI split, schema design, function structure, PDF generation, auth config, webhooks, deployment |
+| 1.1 | 2025-01-16 | - | Added detailed technical architecture: Convex backend, text and illustration services, schema design, function structure, PDF generation, auth config, webhooks, deployment |

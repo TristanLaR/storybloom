@@ -232,7 +232,7 @@ export function detectPromptInjection(text: string): {
 /**
  * Sanitize user input to prevent prompt injection
  */
-export function sanitizeForPrompt(input: string): string {
+export function sanitizeForPrompt(input: string, limit = 500): string {
   // Remove or escape potentially dangerous characters
   const sanitized = input
     // Remove newlines that could be used to inject new prompts
@@ -244,7 +244,7 @@ export function sanitizeForPrompt(input: string): string {
     // Remove colon sequences that might look like role prefixes
     .replace(/:\s*:/g, "")
     // Limit length to prevent extremely long inputs
-    .slice(0, 500)
+    .slice(0, limit)
     .trim();
 
   return sanitized;

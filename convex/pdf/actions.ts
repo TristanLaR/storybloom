@@ -1,9 +1,15 @@
 "use node";
 
-import { action } from "../_generated/server";
+import { action, internalAction, type ActionCtx } from "../_generated/server";
+import { LuluApiClient } from "../lulu/client";
+import { isTextPage } from "../lib/bookLayout";
+import { passageLayouts, wrapText } from "./text";
+import { coverLettering, dedicationSheet, interiorPdf, wrapPdf } from "./print";
 import { v } from "convex/values";
-import { internal } from "../_generated/api";
-import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
+import type { Doc, Id } from "../_generated/dataModel";
+import { layerPlacement } from "../lib/placement";
+import { api, internal } from "../_generated/api";
+import { PDFDocument, PDFName, rgb, StandardFonts } from "pdf-lib";
 
 // Lulu print specifications for 8.75" x 8.75" square book
 const PRINT_SPECS = {
@@ -47,116 +53,178 @@ const TEXT_POSITIONS: Record<string, number> = {
   bottom: 0.15, // 15% from bottom
 };
 
+type BookData = Doc<"books">;
+type PageData = Doc<"pages">;
+
+function readArtwork(ctx: ActionCtx) {
+  return async (id: Id<"_storage">) => {
+    const file = await ctx.storage.get(id);
+    if (!file) throw new Error("Missing illustration.");
+    return Buffer.from(await file.arrayBuffer());
+  };
+}
+
+async function storePdf(ctx: ActionCtx, bytes: Uint8Array) {
+  return ctx.storage.store(new Blob([Uint8Array.from(bytes).buffer], { type: "application/pdf" }));
+}
+
 // Generate the interior PDF
 export const generateInteriorPdf = action({
   args: {
     bookId: v.id("books"),
+    digital: v.literal(true),
   },
-  handler: async (ctx, args) => {
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{ success: boolean; storageId: string; pageCount: number; url: string | null }> => {
     // Get the book data
-    const book = await ctx.runQuery(internal.books.internalQueries.getBookInternal, {
+    const book = (await ctx.runQuery(api.books.queries.getBook, {
       bookId: args.bookId,
-    });
+    })) as BookData | null;
 
     if (!book) {
       throw new Error("Book not found");
     }
 
     // Get all pages
-    const pages = await ctx.runQuery(internal.pages.queries.getBookPagesInternal, {
+    const pages = (await ctx.runQuery(internal.pages.queries.getBookPagesInternal, {
       bookId: args.bookId,
-    });
+    })) as PageData[] | null;
 
     if (!pages || pages.length === 0) {
       throw new Error("No pages found for this book");
     }
 
-    // Create the PDF document
+    // Create the digital PDF document
     const pdfDoc = await PDFDocument.create();
+
+    // Planner covers stand alone so even-numbered pictures face their words.
+    if (book.pictureAndText && !book.coverImageId) throw new Error("Missing book cover.");
+    if (book.pairedSpreads && book.coverImageId) {
+      pdfDoc.catalog.set(
+        PDFName.of("PageLayout"),
+        PDFName.of(book.pictureAndText ? "TwoPageRight" : "TwoPageLeft"),
+      );
+    }
 
     // Embed standard fonts
     const helveticaBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
     const helvetica = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const serif = await pdfDoc.embedFont(StandardFonts.TimesRoman);
+    const serifBold = await pdfDoc.embedFont(StandardFonts.TimesRomanBold);
+
+    async function embed(id: Id<"_storage">) {
+      const blob = await ctx.storage.get(id);
+      if (!blob) throw new Error("Missing artwork.");
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const image = isJpeg(bytes)
+        ? await pdfDoc.embedJpg(bytes)
+        : isPng(bytes)
+          ? await pdfDoc.embedPng(bytes)
+          : null;
+      if (!image) throw new Error("Unsupported image format.");
+      // Release each decoded high-resolution pixel buffer before opening the next layer.
+      await image.embed();
+      return image;
+    }
+
+    const { pageWidth: width, pageHeight: height } = PRINT_SPECS;
+    if (book.coverImageId) {
+      const cover = pdfDoc.addPage([width, height]);
+      cover.drawImage(await embed(book.coverImageId), { x: 0, y: 0, width, height });
+      if (book.previewCoverId || book.pictureAndText) {
+        const lettering = await pdfDoc.embedPng(await coverLettering(book, 1536));
+        cover.drawImage(lettering, { x: 0, y: 0, width, height });
+        await lettering.embed();
+      } else {
+        const size = Math.min(34, (width - 80) / helveticaBold.widthOfTextAtSize(book.title, 1));
+        cover.drawRectangle({
+          x: 0,
+          y: height - 110,
+          width,
+          height: 82,
+          color: rgb(1, 1, 1),
+          opacity: 0.82,
+        });
+        cover.drawText(book.title, {
+          font: helveticaBold,
+          size,
+          y: height - 78,
+          x: (width - helveticaBold.widthOfTextAtSize(book.title, size)) / 2,
+        });
+      }
+    }
 
     // Process each page
     for (const bookPage of pages) {
+      // The printed interior has a title leaf behind its separate jacket.
+      if (book.pictureAndText && bookPage.pageType === "title") continue;
       // Create a new PDF page with bleed
-      const page = pdfDoc.addPage([
-        PRINT_SPECS.pageWidth,
-        PRINT_SPECS.pageHeight,
-      ]);
+      const page = pdfDoc.addPage([PRINT_SPECS.pageWidth, PRINT_SPECS.pageHeight]);
 
-      // Draw background (white)
+      if (bookPage.pageType === "dedication") {
+        const sheet = await pdfDoc.embedJpg(await dedicationSheet(bookPage.textContent));
+        page.drawImage(sheet, { x: 0, y: 0, width, height });
+        await sheet.embed();
+        continue;
+      }
+      const prose = isTextPage(bookPage, book.pictureAndText);
+      if (prose && !bookPage.textContent.trim()) throw new Error("Missing page text.");
       page.drawRectangle({
         x: 0,
         y: 0,
         width: PRINT_SPECS.pageWidth,
         height: PRINT_SPECS.pageHeight,
-        color: rgb(1, 1, 1),
+        color: prose ? rgb(1, 0.984, 0.937) : rgb(1, 1, 1),
       });
 
-      // Embed the page image if it exists
-      if (bookPage.imageId) {
-        try {
-          const imageUrl = await ctx.storage.getUrl(bookPage.imageId);
-          if (imageUrl) {
-            const imageResponse = await fetch(imageUrl);
-            const imageBuffer = await imageResponse.arrayBuffer();
-            const imageBytes = new Uint8Array(imageBuffer);
-
-            // Determine image type and embed
-            let embeddedImage;
-            if (isPng(imageBytes)) {
-              embeddedImage = await pdfDoc.embedPng(imageBytes);
-            } else if (isJpeg(imageBytes)) {
-              embeddedImage = await pdfDoc.embedJpg(imageBytes);
-            }
-
-            if (embeddedImage) {
-              // Draw image to fill the page (with bleed)
-              const { width: imgWidth, height: imgHeight } = embeddedImage;
-              const scale = Math.max(
-                PRINT_SPECS.pageWidth / imgWidth,
-                PRINT_SPECS.pageHeight / imgHeight
-              );
-
-              const scaledWidth = imgWidth * scale;
-              const scaledHeight = imgHeight * scale;
-
-              // Center the image
-              const x = (PRINT_SPECS.pageWidth - scaledWidth) / 2;
-              const y = (PRINT_SPECS.pageHeight - scaledHeight) / 2;
-
-              page.drawImage(embeddedImage, {
-                x,
-                y,
-                width: scaledWidth,
-                height: scaledHeight,
-              });
-            }
-          }
-        } catch (error) {
-          console.error(`Failed to embed image for page ${bookPage.pageNumber}:`, error);
-          // Continue without image
+      if (!prose) {
+        if (!bookPage.imageId) throw new Error("Finish illustrating all pages before export.");
+        const base = await embed(bookPage.imageId);
+        const scale = Math.max(width / base.width, height / base.height);
+        page.drawImage(base, {
+          x: (width - base.width * scale) / 2,
+          y: (height - base.height * scale) / 2,
+          width: base.width * scale,
+          height: base.height * scale,
+        });
+        for (const layer of bookPage.layers ?? []) {
+          page.drawImage(await embed(layer.imageId), layerPlacement(layer, width, height));
         }
       }
 
       // Draw text content
       if (bookPage.textContent) {
-        const textY =
-          PRINT_SPECS.pageHeight * TEXT_POSITIONS[bookPage.textPosition];
+        const textY = PRINT_SPECS.pageHeight * TEXT_POSITIONS[bookPage.textPosition || "bottom"];
 
-        // Draw semi-transparent text background
-        const textLines = wrapText(
-          bookPage.textContent,
-          PRINT_SPECS.textAreaWidth - 40,
-          helvetica,
-          FONT_SIZES.storyText
-        );
-
-        const lineHeight = FONT_SIZES.storyText * 1.4;
-        const textBlockHeight = textLines.length * lineHeight + 24;
+        const font = prose
+          ? bookPage.pageType === "title"
+            ? serifBold
+            : serif
+          : bookPage.pageType === "title"
+            ? helveticaBold
+            : helvetica;
+        const initialSize =
+          bookPage.fontSize ??
+          (bookPage.pageType === "title" ? FONT_SIZES.title : prose ? 22 : FONT_SIZES.storyText);
         const textBlockWidth = PRINT_SPECS.textAreaWidth - 40;
+        const availableHeight = PRINT_SPECS.textAreaHeight - 40 - 24;
+        const layouts = prose
+          ? passageLayouts(bookPage.textContent, initialSize, availableHeight)
+          : [{ text: bookPage.textContent, size: initialSize }];
+        let fontSize = initialSize;
+        let textLines: string[] | undefined;
+        for (const { text, size } of layouts) {
+          const lines = wrapText(text, textBlockWidth, font, size);
+          if (prose && lines.length * size * 1.4 > availableHeight) continue;
+          textLines = lines;
+          fontSize = size;
+          break;
+        }
+        if (!textLines) throw new Error("Text does not fit the page.");
+        const lineHeight = fontSize * 1.4;
+        const textBlockHeight = textLines.length * lineHeight + 24;
 
         // Calculate text block position
         const textBlockX = (PRINT_SPECS.pageWidth - textBlockWidth) / 2;
@@ -167,28 +235,23 @@ export const generateInteriorPdf = action({
           PRINT_SPECS.safetyMargin + 20,
           Math.min(
             PRINT_SPECS.pageHeight - PRINT_SPECS.safetyMargin - textBlockHeight - 20,
-            textBlockY
-          )
+            textBlockY,
+          ),
         );
 
-        // Draw text background
-        page.drawRectangle({
-          x: textBlockX - 16,
-          y: textBlockY - 12,
-          width: textBlockWidth + 32,
-          height: textBlockHeight + 24,
-          color: rgb(1, 1, 1),
-          opacity: 0.85,
-          borderColor: rgb(0.9, 0.9, 0.9),
-          borderWidth: 1,
-        });
+        if (!prose)
+          page.drawRectangle({
+            x: textBlockX - 16,
+            y: textBlockY - 12,
+            width: textBlockWidth + 32,
+            height: textBlockHeight + 24,
+            color: rgb(1, 1, 1),
+            opacity: 0.85,
+            borderColor: rgb(0.9, 0.9, 0.9),
+            borderWidth: 1,
+          });
 
-        // Draw text
-        const font = bookPage.pageType === "title" ? helveticaBold : helvetica;
-        const fontSize =
-          bookPage.pageType === "title" ? FONT_SIZES.title : FONT_SIZES.storyText;
-
-        let currentY = textBlockY + textBlockHeight - lineHeight;
+        let currentY = textBlockY + textBlockHeight - lineHeight + (prose ? 12 : 0);
 
         for (const line of textLines) {
           const textWidth = font.widthOfTextAtSize(line, fontSize);
@@ -199,7 +262,7 @@ export const generateInteriorPdf = action({
             y: currentY,
             size: fontSize,
             font,
-            color: rgb(0.1, 0.1, 0.1),
+            color: prose ? rgb(0.09, 0.18, 0.31) : rgb(0.1, 0.1, 0.1),
           });
 
           currentY -= lineHeight;
@@ -207,12 +270,9 @@ export const generateInteriorPdf = action({
       }
 
       // Add page number (except for title and back cover)
-      if (bookPage.pageType === "story") {
+      if (bookPage.pageType === "story" && (!book.pictureAndText || prose)) {
         const pageNumText = String(bookPage.pageNumber);
-        const pageNumWidth = helvetica.widthOfTextAtSize(
-          pageNumText,
-          FONT_SIZES.pageNumber
-        );
+        const pageNumWidth = helvetica.widthOfTextAtSize(pageNumText, FONT_SIZES.pageNumber);
 
         page.drawText(pageNumText, {
           x: (PRINT_SPECS.pageWidth - pageNumWidth) / 2,
@@ -227,76 +287,19 @@ export const generateInteriorPdf = action({
     // Generate the PDF bytes
     const pdfBytes = await pdfDoc.save();
 
-    // Store the PDF in Convex storage
-    // Convert Uint8Array to ArrayBuffer for Blob compatibility
-    const arrayBuffer = pdfBytes.buffer.slice(
-      pdfBytes.byteOffset,
-      pdfBytes.byteOffset + pdfBytes.byteLength
-    ) as ArrayBuffer;
-    const blob = new Blob([arrayBuffer], { type: "application/pdf" });
-    const storageId = await ctx.storage.store(blob);
-
-    // Update the book with the PDF ID
-    await ctx.runMutation(internal.books.internalMutations.updateInteriorPdf, {
-      bookId: args.bookId,
-      interiorPdfId: storageId,
-    });
-
+    const storageId = await storePdf(ctx, pdfBytes);
     return {
       success: true,
       storageId,
-      pageCount: pages.length,
+      pageCount: pdfDoc.getPageCount(),
+      url: await ctx.storage.getUrl(storageId),
     };
   },
 });
 
-// Helper function to wrap text
-function wrapText(
-  text: string,
-  maxWidth: number,
-  font: any,
-  fontSize: number
-): string[] {
-  const lines: string[] = [];
-  const paragraphs = text.split("\n");
-
-  for (const paragraph of paragraphs) {
-    if (!paragraph.trim()) {
-      lines.push("");
-      continue;
-    }
-
-    const words = paragraph.split(" ");
-    let currentLine = "";
-
-    for (const word of words) {
-      const testLine = currentLine ? `${currentLine} ${word}` : word;
-      const testWidth = font.widthOfTextAtSize(testLine, fontSize);
-
-      if (testWidth > maxWidth && currentLine) {
-        lines.push(currentLine);
-        currentLine = word;
-      } else {
-        currentLine = testLine;
-      }
-    }
-
-    if (currentLine) {
-      lines.push(currentLine);
-    }
-  }
-
-  return lines;
-}
-
 // Helper function to check if bytes are PNG
 function isPng(bytes: Uint8Array): boolean {
-  return (
-    bytes[0] === 0x89 &&
-    bytes[1] === 0x50 &&
-    bytes[2] === 0x4e &&
-    bytes[3] === 0x47
-  );
+  return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
 }
 
 // Helper function to check if bytes are JPEG
@@ -304,250 +307,62 @@ function isJpeg(bytes: Uint8Array): boolean {
   return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
 }
 
-// Lulu cover specifications
-const COVER_SPECS = {
-  // Page dimensions (same as interior)
-  pageWidth: 8.75 * 72, // 630 points
-  pageHeight: 8.75 * 72, // 630 points
-
-  // Bleed
-  bleed: 0.125 * 72, // 9 points
-
-  // Spine width per page (approximate - Lulu provides exact calculator)
-  // For standard paper, approximately 0.0025" per page
-  spineWidthPerPage: 0.0025 * 72, // ~0.18 points per page
-
-  // Minimum spine width for spine text (80 pages minimum per Lulu guidelines)
-  minPagesForSpineText: 80,
-
-  // Safety margins for text
-  safetyMargin: 0.5 * 72, // 36 points
-};
-
-// Calculate spine width based on page count
-function calculateSpineWidth(pageCount: number): number {
-  // Lulu formula: approximately 0.0025" per page for standard paper
-  // Minimum 24 pages = ~0.06" (about 4.3 points)
-  return Math.max(pageCount * COVER_SPECS.spineWidthPerPage, 0.06 * 72);
-}
-
-// Generate the cover PDF (spread: back cover + spine + front cover)
-export const generateCoverPdf = action({
-  args: {
-    bookId: v.id("books"),
-  },
-  handler: async (ctx, args) => {
-    // Get the book data
-    const book = await ctx.runQuery(internal.books.internalQueries.getBookInternal, {
-      bookId: args.bookId,
-    });
-
-    if (!book) {
-      throw new Error("Book not found");
+// Generate the pair from one snapshot and reuse it when a validation is retried.
+export const generatePrintProof = internalAction({
+  args: { bookId: v.id("books") },
+  handler: async (
+    ctx,
+    { bookId },
+  ): Promise<{
+    pageCount: number;
+    lowResolution: boolean;
+    coverUrl: string;
+    interiorUrl: string;
+  }> => {
+    const book = await ctx.runQuery(api.books.queries.getBookWithPages, { bookId });
+    if (!book?.coverImageId || book.awaitingApproval || book.status === "generating")
+      throw new Error("Book unavailable.");
+    const pages = book.pages.sort((a, b) => a.pageNumber - b.pageNumber);
+    const pageCount = pages.length;
+    const dimensions = await new LuluApiClient().dimensions(pageCount);
+    const revision = pages.map((page) => page.updatedAt);
+    const cached = book.printProof;
+    if (
+      cached &&
+      book.interiorPdfId &&
+      book.coverPdfId &&
+      cached.bookUpdated === book.updatedAt &&
+      cached.width === dimensions.width &&
+      cached.height === dimensions.height &&
+      cached.pages.length === pageCount &&
+      cached.pages.every((time, i) => time === revision[i])
+    ) {
+      const coverUrl = await ctx.storage.getUrl(book.coverPdfId);
+      const interiorUrl = await ctx.storage.getUrl(book.interiorPdfId);
+      if (coverUrl && interiorUrl)
+        return { coverUrl, interiorUrl, pageCount, lowResolution: cached.lowResolution };
     }
-
-    // Get page count
-    const pages = await ctx.runQuery(internal.pages.queries.getBookPagesInternal, {
-      bookId: args.bookId,
+    const read = readArtwork(ctx);
+    const cover = await wrapPdf(book, dimensions, read);
+    const interior = await interiorPdf(pages, read, book.pictureAndText);
+    const lowResolution = cover.lowResolution || interior.lowResolution;
+    const coverPdfId = await storePdf(ctx, cover.bytes);
+    const interiorPdfId = await storePdf(ctx, interior.bytes);
+    const saved = await ctx.runMutation(internal.books.internalMutations.savePrintProof, {
+      bookId,
+      coverPdfId,
+      interiorPdfId,
+      printProof: { bookUpdated: book.updatedAt, pages: revision, lowResolution, ...dimensions },
     });
-
-    const pageCount = pages?.length || 24;
-
-    // Calculate dimensions
-    const spineWidth = calculateSpineWidth(pageCount);
-    const coverWidth =
-      COVER_SPECS.pageWidth * 2 + spineWidth + COVER_SPECS.bleed * 2;
-    const coverHeight = COVER_SPECS.pageHeight + COVER_SPECS.bleed * 2;
-
-    // Create the PDF document
-    const pdfDoc = await PDFDocument.create();
-
-    // Embed fonts
-    const helveticaBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
-    const helvetica = await pdfDoc.embedFont(StandardFonts.Helvetica);
-
-    // Create single cover page
-    const page = pdfDoc.addPage([coverWidth, coverHeight]);
-
-    // Draw white background
-    page.drawRectangle({
-      x: 0,
-      y: 0,
-      width: coverWidth,
-      height: coverHeight,
-      color: rgb(1, 1, 1),
-    });
-
-    // Calculate section positions (from left: back cover, spine, front cover)
-    const backCoverX = COVER_SPECS.bleed;
-    const spineX = COVER_SPECS.bleed + COVER_SPECS.pageWidth;
-    const frontCoverX = COVER_SPECS.bleed + COVER_SPECS.pageWidth + spineWidth;
-
-    // Draw front cover image if available
-    if (book.coverImageId) {
-      try {
-        const imageUrl = await ctx.storage.getUrl(book.coverImageId);
-        if (imageUrl) {
-          const imageResponse = await fetch(imageUrl);
-          const imageBuffer = await imageResponse.arrayBuffer();
-          const imageBytes = new Uint8Array(imageBuffer);
-
-          let embeddedImage;
-          if (isPng(imageBytes)) {
-            embeddedImage = await pdfDoc.embedPng(imageBytes);
-          } else if (isJpeg(imageBytes)) {
-            embeddedImage = await pdfDoc.embedJpg(imageBytes);
-          }
-
-          if (embeddedImage) {
-            // Draw on front cover area (with some bleed extension)
-            const { width: imgWidth, height: imgHeight } = embeddedImage;
-            const scale = Math.max(
-              (COVER_SPECS.pageWidth + COVER_SPECS.bleed) / imgWidth,
-              (COVER_SPECS.pageHeight + COVER_SPECS.bleed * 2) / imgHeight
-            );
-
-            const scaledWidth = imgWidth * scale;
-            const scaledHeight = imgHeight * scale;
-
-            page.drawImage(embeddedImage, {
-              x: frontCoverX + (COVER_SPECS.pageWidth - scaledWidth) / 2,
-              y: (coverHeight - scaledHeight) / 2,
-              width: scaledWidth,
-              height: scaledHeight,
-            });
-          }
-        }
-      } catch (error) {
-        console.error("Failed to embed cover image:", error);
-      }
+    if (!saved) {
+      // Only discard files made by this attempt, never a previously saved proof.
+      await Promise.all([ctx.storage.delete(coverPdfId), ctx.storage.delete(interiorPdfId)]);
+      throw new Error("The book changed during PDF generation.");
     }
-
-    // Draw front cover text overlay
-    const title = book.title || "Untitled";
-    const author = book.authorName || "";
-
-    // Title on front cover
-    const titleFontSize = 36;
-    const titleLines = wrapText(title, COVER_SPECS.pageWidth - 80, helveticaBold, titleFontSize);
-    const titleLineHeight = titleFontSize * 1.3;
-    const titleBlockHeight = titleLines.length * titleLineHeight;
-    const titleY = coverHeight / 2 + titleBlockHeight / 2;
-
-    // Draw title background
-    page.drawRectangle({
-      x: frontCoverX + 30,
-      y: titleY - titleBlockHeight - 20,
-      width: COVER_SPECS.pageWidth - 60,
-      height: titleBlockHeight + 40 + (author ? 40 : 0),
-      color: rgb(0, 0, 0),
-      opacity: 0.5,
-    });
-
-    // Draw title text
-    let currentY = titleY;
-    for (const line of titleLines) {
-      const textWidth = helveticaBold.widthOfTextAtSize(line, titleFontSize);
-      const textX = frontCoverX + (COVER_SPECS.pageWidth - textWidth) / 2;
-
-      page.drawText(line, {
-        x: textX,
-        y: currentY,
-        size: titleFontSize,
-        font: helveticaBold,
-        color: rgb(1, 1, 1),
-      });
-
-      currentY -= titleLineHeight;
-    }
-
-    // Draw author name
-    if (author) {
-      const authorFontSize = 18;
-      const authorText = `by ${author}`;
-      const authorWidth = helvetica.widthOfTextAtSize(authorText, authorFontSize);
-      const authorX = frontCoverX + (COVER_SPECS.pageWidth - authorWidth) / 2;
-
-      page.drawText(authorText, {
-        x: authorX,
-        y: currentY - 10,
-        size: authorFontSize,
-        font: helvetica,
-        color: rgb(1, 1, 1),
-      });
-    }
-
-    // Draw spine (only add text if book has enough pages)
-    page.drawRectangle({
-      x: spineX,
-      y: COVER_SPECS.bleed,
-      width: spineWidth,
-      height: COVER_SPECS.pageHeight,
-      color: rgb(0.95, 0.95, 0.95), // Light gray spine
-    });
-
-    // Note: Spine text is only added for books with 80+ pages per Lulu guidelines
-    // For books with fewer pages, the spine is too narrow for readable text
-
-    // Draw back cover
-    page.drawRectangle({
-      x: backCoverX,
-      y: COVER_SPECS.bleed,
-      width: COVER_SPECS.pageWidth,
-      height: COVER_SPECS.pageHeight,
-      color: rgb(0.98, 0.98, 0.98), // Slightly off-white back cover
-    });
-
-    // Add barcode area placeholder on back cover (bottom right)
-    const barcodeWidth = 2 * 72; // 2 inches
-    const barcodeHeight = 1.2 * 72; // 1.2 inches
-    const barcodeX = backCoverX + COVER_SPECS.pageWidth - barcodeWidth - COVER_SPECS.safetyMargin;
-    const barcodeY = COVER_SPECS.bleed + COVER_SPECS.safetyMargin;
-
-    page.drawRectangle({
-      x: barcodeX,
-      y: barcodeY,
-      width: barcodeWidth,
-      height: barcodeHeight,
-      color: rgb(1, 1, 1),
-      borderColor: rgb(0.8, 0.8, 0.8),
-      borderWidth: 1,
-    });
-
-    page.drawText("ISBN Barcode Area", {
-      x: barcodeX + 20,
-      y: barcodeY + barcodeHeight / 2,
-      size: 10,
-      font: helvetica,
-      color: rgb(0.5, 0.5, 0.5),
-    });
-
-    // Generate the PDF bytes
-    const pdfBytes = await pdfDoc.save();
-
-    // Store the PDF in Convex storage
-    const arrayBuffer = pdfBytes.buffer.slice(
-      pdfBytes.byteOffset,
-      pdfBytes.byteOffset + pdfBytes.byteLength
-    ) as ArrayBuffer;
-    const blob = new Blob([arrayBuffer], { type: "application/pdf" });
-    const storageId = await ctx.storage.store(blob);
-
-    // Update the book with the cover PDF ID
-    await ctx.runMutation(internal.books.internalMutations.updateCoverPdf, {
-      bookId: args.bookId,
-      coverPdfId: storageId,
-    });
-
-    return {
-      success: true,
-      storageId,
-      dimensions: {
-        width: coverWidth / 72, // Convert back to inches
-        height: coverHeight / 72,
-        spineWidth: spineWidth / 72,
-      },
-    };
+    const coverUrl = await ctx.storage.getUrl(coverPdfId);
+    const interiorUrl = await ctx.storage.getUrl(interiorPdfId);
+    if (!coverUrl || !interiorUrl) throw new Error("Missing print files.");
+    return { coverUrl, interiorUrl, pageCount, lowResolution };
   },
 });
 
@@ -556,16 +371,16 @@ export const getCoverPdfUrl = action({
   args: {
     bookId: v.id("books"),
   },
-  handler: async (ctx, args) => {
-    const book = await ctx.runQuery(internal.books.internalQueries.getBookInternal, {
+  handler: async (ctx, args): Promise<string | null> => {
+    const book = (await ctx.runQuery(api.books.queries.getBook, {
       bookId: args.bookId,
-    });
+    })) as BookData | null;
 
     if (!book || !book.coverPdfId) {
       return null;
     }
 
-    const url = await ctx.storage.getUrl(book.coverPdfId);
+    const url: string | null = await ctx.storage.getUrl(book.coverPdfId);
     return url;
   },
 });
@@ -575,10 +390,10 @@ export const getInteriorPdfUrl = action({
   args: {
     bookId: v.id("books"),
   },
-  handler: async (ctx, args) => {
-    const book = await ctx.runQuery(internal.books.internalQueries.getBookInternal, {
+  handler: async (ctx, args): Promise<string | null> => {
+    const book = (await ctx.runQuery(api.books.queries.getBook, {
       bookId: args.bookId,
-    });
+    })) as BookData | null;
 
     if (!book || !book.interiorPdfId) {
       return null;

@@ -1,0 +1,50 @@
+.document {
+  width: min(92%, 49rem);
+  margin: 1.8rem auto 4rem;
+  color: var(--color-body);
+  font-size: 1.06rem;
+  line-height: 1.72;
+}
+.document article {
+  padding: clamp(1.4rem, 5vw, 3.3rem);
+}
+.document section + section {
+  margin-top: 1.75rem;
+  padding-top: 1.75rem;
+  border-top: 1px dashed #d4c8b5;
+}
+.document h2 {
+  font:
+    760 clamp(1.35rem, 3vw, 1.65rem)/1.2 var(--story-serif),
+    Georgia,
+    serif;
+  font-variation-settings: "SOFT" 80;
+  letter-spacing: -0.025em;
+  color: var(--color-ink);
+  margin-bottom: 0.7rem;
+}
+.document p + p,
+.document ul + p,
+.document ul {
+  margin-top: 0.9rem;
+}
+.document ul {
+  list-style: disc;
+  padding-left: 1.25em;
+}
+.document li + li {
+  margin-top: 0.4em;
+}
+.document li::marker {
+  color: var(--color-leaf);
+}
+.document article a {
+  color: #116759;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  overflow-wrap: anywhere;
+}
+.document > a {
+  display: table;
+  margin: 1.5rem auto 0;
+}

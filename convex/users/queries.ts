@@ -1,3 +1,4 @@
+import { getOptionalAuthenticatedUser } from "../lib/authHelpers";
 import { query, internalQuery } from "../_generated/server";
 import { v } from "convex/values";
 
@@ -20,7 +21,7 @@ export const getUserByEmail = query({
   handler: async (ctx, args) => {
     return await ctx.db
       .query("users")
-      .withIndex("by_email", (q) => q.eq("email", args.email))
+      .withIndex("email", (q) => q.eq("email", args.email))
       .first();
   },
 });
@@ -30,7 +31,7 @@ export const getUserByEmailInternal = internalQuery({
   handler: async (ctx, args) => {
     return await ctx.db
       .query("users")
-      .withIndex("by_email", (q) => q.eq("email", args.email))
+      .withIndex("email", (q) => q.eq("email", args.email))
       .first();
   },
 });
@@ -38,14 +39,6 @@ export const getUserByEmailInternal = internalQuery({
 export const currentUser = query({
   args: {},
   handler: async (ctx) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      return null;
-    }
-
-    return await ctx.db
-      .query("users")
-      .withIndex("by_email", (q) => q.eq("email", identity.email))
-      .first();
+    return getOptionalAuthenticatedUser(ctx);
   },
 });

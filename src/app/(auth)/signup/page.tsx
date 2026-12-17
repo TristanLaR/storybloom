@@ -1,21 +1,13 @@
-import Link from "next/link";
 import { SignupForm } from "@/components/auth/signup-form";
+import { Account } from "@/components/auth/account";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Create an account | StoryBloom" };
 
 export default function SignupPage() {
   return (
-    <div className="space-y-6">
-      <div className="text-center">
-        <Link href="/" className="inline-block mb-6">
-          <span className="text-2xl font-bold text-primary-600">StoryBloom</span>
-        </Link>
-        <h1 className="text-2xl font-bold text-gray-900">Create your account</h1>
-        <p className="text-gray-600 mt-2">
-          Start creating personalized children&apos;s books
-        </p>
-      </div>
+    <Account signup>
       <SignupForm />
-    </div>
+    </Account>
   );
 }

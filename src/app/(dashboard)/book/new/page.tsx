@@ -1,20 +1,16 @@
-import { WizardContainer, WizardSteps } from "@/components/wizard";
+import type { Metadata } from "next";
+import { fraunces } from "@/components/home/fonts";
+import { BookPlanner } from "@/components/wizard/planner/book-planner";
+
+export const metadata: Metadata = {
+  title: "Create a book | StoryBloom",
+  icons: { icon: "/storybloom/bloom.svg" },
+};
 
 export default function NewBookPage() {
   return (
-    <div className="max-w-3xl mx-auto">
-      <div className="text-center mb-8">
-        <h1 className="text-3xl font-bold text-gray-900">Create a New Book</h1>
-        <p className="text-gray-600 mt-2">
-          Let&apos;s create a magical story together
-        </p>
-      </div>
-
-      <div className="bg-white rounded-2xl shadow-card border p-8">
-        <WizardContainer>
-          <WizardSteps />
-        </WizardContainer>
-      </div>
+    <div className={fraunces.variable}>
+      <BookPlanner />
     </div>
   );
 }

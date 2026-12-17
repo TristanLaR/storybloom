@@ -4,6 +4,7 @@
  */
 
 import { ValidationError } from "./errors";
+import { illustrationNotesLimit } from "./photoLimits";
 
 /**
  * Validation limits for user inputs
@@ -19,6 +20,7 @@ export const LIMITS = {
   imagePrompt: { min: 1, max: 2000 },
   textContent: { min: 0, max: 5000 },
   relationship: { min: 0, max: 200 },
+  illustrationNotes: { min: 0, max: illustrationNotesLimit },
 
   // Array sizes
   maxCharactersPerBook: 10,
@@ -131,10 +133,12 @@ export function validateBookInput(args: {
 export function validateCharacterInput(args: {
   name: string;
   description: string;
+  illustrationNotes?: string;
   relationship?: string;
 }): void {
   validateStringLength(args.name, "name", "Character name");
   validateStringLength(args.description, "description", "Character description");
+  validateOptionalStringLength(args.illustrationNotes, "illustrationNotes", "Illustration details");
   validateOptionalStringLength(args.relationship, "relationship", "Relationship");
 }
 

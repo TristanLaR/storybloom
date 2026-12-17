@@ -1,0 +1,75 @@
+.primary,
+.secondary {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  border: 0;
+  border-radius: 0.7em;
+  font-family: var(--story-serif), Georgia, serif;
+  font-variation-settings: "SOFT" 100, "opsz" 16;
+  font-weight: 810;
+  letter-spacing: -0.026em;
+  line-height: 1.16;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 180ms ease-out;
+}
+.primary {
+  color: white;
+  /* Keep a readable center even while the brush texture loads. */
+  background: linear-gradient(#d8151e, #d8151e) center / 87% 78% no-repeat;
+}
+.secondary {
+  color: #152c46;
+}
+.primary::before,
+.secondary::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+.primary::before {
+  inset: -4px -0.45em -6px;
+  background: url("/storybloom/brushstroke.svg") center / 100% 100% no-repeat;
+}
+.secondary::before {
+  bottom: 0.15em;
+  inset-inline: 0.85em;
+  height: 0.65em;
+  background: url("/storybloom/paint-underline.svg") center / 100% 100% no-repeat;
+}
+:is(.primary, .secondary) > svg {
+  flex: none;
+}
+:is(.primary, .secondary):focus-visible {
+  outline: 3px solid #087d8a;
+  outline-offset: 7px;
+}
+:is(.primary, .secondary):disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+:is(.primary, .secondary)[aria-busy="true"] {
+  cursor: wait;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :is(.primary, .secondary):not(:disabled):hover {
+    transform: translateY(-2px) rotate(-0.7deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.primary, .secondary):not(:disabled):active {
+    transform: translateY(1px) scale(0.98);
+  }
+}
+@media (forced-colors: active) {
+  .primary, .secondary {
+    border: 2px solid ButtonText;
+  }
+  .primary::before, .secondary::before {
+    display: none;
+  }
+}

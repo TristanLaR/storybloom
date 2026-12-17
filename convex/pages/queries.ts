@@ -106,8 +106,14 @@ export const getBookPagesWithImages = query({
         if (page.imageId) {
           imageUrl = await ctx.storage.getUrl(page.imageId);
         }
-        return { ...page, imageUrl };
-      })
+        const layers = await Promise.all(
+          (page.layers ?? []).map(async (layer) => ({
+            ...layer,
+            url: await ctx.storage.getUrl(layer.imageId),
+          })),
+        );
+        return { ...page, imageUrl, layers };
+      }),
     );
 
     return pagesWithImages;

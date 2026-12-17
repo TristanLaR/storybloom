@@ -1,3 +1,4 @@
+import { getAuthUserId } from "@convex-dev/auth/server";
 import { QueryCtx, MutationCtx } from "../_generated/server";
 import { Doc, Id } from "../_generated/dataModel";
 import {
@@ -16,16 +17,7 @@ export { AuthenticationError, AuthorizationError, NotFoundError };
 export async function getAuthenticatedUser(
   ctx: QueryCtx | MutationCtx
 ): Promise<Doc<"users">> {
-  const identity = await ctx.auth.getUserIdentity();
-  if (!identity) {
-    throw new AuthenticationError();
-  }
-
-  const user = await ctx.db
-    .query("users")
-    .withIndex("by_email", (q) => q.eq("email", identity.email))
-    .first();
-
+  const user = await getOptionalAuthenticatedUser(ctx);
   if (!user) {
     throw new AuthenticationError("User account not found");
   }
@@ -40,15 +32,8 @@ export async function getAuthenticatedUser(
 export async function getOptionalAuthenticatedUser(
   ctx: QueryCtx | MutationCtx
 ): Promise<Doc<"users"> | null> {
-  const identity = await ctx.auth.getUserIdentity();
-  if (!identity) {
-    return null;
-  }
-
-  return await ctx.db
-    .query("users")
-    .withIndex("by_email", (q) => q.eq("email", identity.email))
-    .first();
+  const userId = await getAuthUserId(ctx);
+  return userId ? ctx.db.get(userId) : null;
 }
 
 /**

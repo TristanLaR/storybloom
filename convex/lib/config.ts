@@ -6,20 +6,9 @@
 // PRICING CONSTANTS (in cents)
 // ============================================
 
-export const PRICING = {
-  // Book generation
-  generation: 499, // $4.99 for book generation
-
-  // Image regeneration
-  regeneration: 99, // $0.99 per image regeneration
-
-  // Print costs (base + per page)
-  print: {
-    baseCost: 899, // $8.99 base for hardcover
-    perPageCost: 4, // $0.04 per page
-    minPages: 24, // Minimum pages for a book
-  },
-} as const;
+import { PRICING } from "./pricing";
+import { printEstimate } from "../lulu/product";
+export { PRICING };
 
 // ============================================
 // BOOK SPECIFICATIONS
@@ -29,6 +18,7 @@ export const BOOK_SPECS = {
   // Page count
   totalPages: 24,
   minPages: 24,
+  storySpreads: 11,
 
   // Page dimensions (in pixels for print-ready output)
   pageWidth: 2625, // 8.75" at 300 DPI
@@ -122,23 +112,19 @@ export type BookStatus = (typeof BOOK_STATUSES)[number];
 // ============================================
 
 export const API_CONFIG = {
-  // Gemini API
-  gemini: {
-    model: "gemini-1.5-flash",
-    maxRetries: 3,
-    retryDelayMs: 1000,
+  openai: {
+    titleModel: "gpt-6-luna",
+    storyModel: "gpt-6.2-sol",
+    storyReasoning: "medium",
     maxOutputTokens: 8192,
-    temperature: 0.8,
-  },
-
-  // Rate limiting
-  rateLimit: {
-    minRequestIntervalMs: 1000, // 1 second between requests
+    images: {
+      "1K": { model: "gpt-image-2.6-flare", quality: "medium", square: 1024, spread: 2048 },
+      high: { model: "gpt-image-2.6-sunburst", quality: "high", square: 2880, spread: 3840 },
+    },
   },
 
   // Lulu API
   lulu: {
-    baseUrl: "https://api.lulu.com",
     sandboxUrl: "https://api.sandbox.lulu.com",
   },
 } as const;
@@ -148,17 +134,14 @@ export const API_CONFIG = {
 // ============================================
 
 export interface RequiredEnvVars {
-  GEMINI_API_KEY: string;
-  NANO_BANANA_API_KEY: string;
+  OPENAI_API_KEY: string;
   STRIPE_SECRET_KEY: string;
   STRIPE_WEBHOOK_SECRET: string;
-  LULU_API_KEY: string;
-  LULU_WEBHOOK_SECRET: string;
 }
 
 export interface OptionalEnvVars {
-  LULU_API_SECRET?: string;
-  LULU_USE_SANDBOX?: string;
+  LULU_SANDBOX_KEY?: string;
+  LULU_SANDBOX_SECRET?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   APPLE_CLIENT_ID?: string;
@@ -172,12 +155,9 @@ export interface OptionalEnvVars {
  */
 export function validateEnvironment(): void {
   const requiredVars: (keyof RequiredEnvVars)[] = [
-    "GEMINI_API_KEY",
-    "NANO_BANANA_API_KEY",
+    "OPENAI_API_KEY",
     "STRIPE_SECRET_KEY",
     "STRIPE_WEBHOOK_SECRET",
-    "LULU_API_KEY",
-    "LULU_WEBHOOK_SECRET",
   ];
 
   const missing: string[] = [];
@@ -207,13 +187,6 @@ export function getEnv(name: string, defaultValue?: string): string {
 }
 
 /**
- * Check if we're in development/sandbox mode.
- */
-export function isSandboxMode(): boolean {
-  return process.env.LULU_USE_SANDBOX === "true";
-}
-
-/**
  * Check if debug logging is enabled.
  */
 export function isDebugEnabled(): boolean {
@@ -228,10 +201,7 @@ export function isDebugEnabled(): boolean {
  * Calculate print cost for a book.
  */
 export function calculatePrintCost(pageCount: number, quantity: number): number {
-  const effectivePages = Math.max(PRICING.print.minPages, pageCount);
-  const unitCost =
-    PRICING.print.baseCost + PRICING.print.perPageCost * effectivePages;
-  return unitCost * quantity;
+  return printEstimate(pageCount, quantity);
 }
 
 /**

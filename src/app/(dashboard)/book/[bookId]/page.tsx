@@ -1,66 +1,36 @@
 "use client";
 
-import { use, useState, useCallback, useMemo } from "react";
-import { useRouter } from "next/navigation";
+import { use, useState, useCallback, useEffect, useRef } from "react";
+import { BookCover, DedicationPage } from "@/components/wizard/planner/book-workspace";
+import { Icon } from "@/components/wizard/planner/icons";
+import { BookLink, Loading, PageState } from "@/components/storybook/elements";
+import s from "@/components/storybook/story.module.css";
+import e from "@/components/editor/editor.module.css";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { InlineTextEditor } from "@/components/editor/InlineTextEditor";
-import { ImageRegenerator } from "@/components/editor/ImageRegenerator";
+import { InlineTextEditor, FONT_SIZES, MAX_CHARACTERS } from "@/components/editor/InlineTextEditor";
+import { useQuery, useAction, useMutation } from "convex/react";
+import { isTextPage, pageTextLimit } from "../../../../../convex/lib/bookLayout";
+import { api } from "../../../../../convex/_generated/api";
+import type { Doc, Id } from "../../../../../convex/_generated/dataModel";
+import { IllustrationTools } from "@/components/editor/IllustrationTools";
+import { Artwork, type Access, type BookPage } from "@/components/editor/Artwork";
+import Link from "next/link";
 import { PageThumbnailGrid } from "@/components/editor/DraggableThumbnail";
-import { useAutoSave } from "@/hooks/useAutoSave";
+
 import { SaveStatusIndicator } from "@/components/editor/SaveStatusIndicator";
 
-// Mock page data for development
-interface BookPage {
-  _id: string;
-  pageNumber: number;
-  pageType: "title" | "story" | "back_cover";
-  textContent: string;
-  textPosition: "top" | "middle" | "bottom";
-  imageUrl: string | null;
-  imagePrompt: string;
-  imageGenerationCount: number;
-  fontSize?: number;
+type Book = Doc<"books">;
+type TextDraft = Pick<BookPage, "_id" | "textContent" | "textPosition" | "fontSize">;
+
+// Zero-based index 0 is the title. Pages 2–3, 4–5, etc. face each other.
+function spreadStart(index: number) {
+  return index === 0 ? 0 : index - ((index + 1) % 2);
 }
-
-interface Book {
-  _id: string;
-  title: string;
-  authorName?: string;
-  status: "draft" | "finalized" | "ordered";
-  artStyle: string;
-  coverImageUrl?: string | null;
-}
-
-// Mock data
-const mockBook: Book = {
-  _id: "book-1",
-  title: "The Great Adventure",
-  authorName: "Jane Smith",
-  status: "draft",
-  artStyle: "watercolor",
-  coverImageUrl: null,
-};
-
-const createMockPages = (): BookPage[] => Array.from({ length: 24 }, (_, i) => ({
-  _id: `page-${i + 1}`,
-  pageNumber: i + 1,
-  pageType: i === 0 ? "title" : i === 23 ? "back_cover" : "story",
-  textContent: i === 0
-    ? `${mockBook.title}\n\nby ${mockBook.authorName}`
-    : `Once upon a time, on page ${i + 1}, the adventure continued with even more excitement and wonder...`,
-  textPosition: i === 0 ? "middle" : "bottom",
-  imageUrl: null,
-  imagePrompt: i === 0
-    ? `Title page illustration for "${mockBook.title}" in watercolor style, featuring the main characters in a magical setting`
-    : `Illustration for page ${i + 1} showing the adventure continuing, watercolor style, children's book illustration`,
-  imageGenerationCount: 0,
-  fontSize: 14,
-}));
 
 function PagePreview({
   page,
-  book: _book,
+  pictureAndText,
   showMargins,
   onTextChange,
   onPositionChange,
@@ -69,7 +39,7 @@ function PagePreview({
   editable = true,
 }: {
   page: BookPage;
-  book: Book;
+  pictureAndText?: boolean;
   showMargins: boolean;
   onTextChange?: (text: string) => void;
   onPositionChange?: (position: "top" | "middle" | "bottom") => void;
@@ -77,32 +47,34 @@ function PagePreview({
   onSave?: () => void;
   editable?: boolean;
 }) {
+  const wordsOnly = isTextPage(page, pictureAndText);
+  const size = page.fontSize ?? (wordsOnly ? (page.pageType === "title" ? 24 : 18) : 14);
   return (
-    <div className="relative bg-white rounded-lg shadow-lg aspect-square max-w-md mx-auto overflow-hidden">
+    <div className={e.page}>
       {/* Background/Image */}
-      <div className="absolute inset-0 bg-gray-100">
-        {page.imageUrl ? (
-          <img
-            src={page.imageUrl}
-            alt={`Page ${page.pageNumber}`}
-            className="w-full h-full object-cover"
-          />
-        ) : (
-          <div className="w-full h-full flex items-center justify-center text-gray-300">
-            <svg className="w-16 h-16" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={1}
-                d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
-              />
-            </svg>
-          </div>
-        )}
-      </div>
+      {wordsOnly ? (
+        <div className="absolute inset-0 bg-[#fffbef]" />
+      ) : (
+        <div className="absolute inset-0 bg-[#f6efdd]">
+          {page.imageUrl ? (
+            <Artwork {...page} />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-gray-300">
+              <svg className="w-16 h-16" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={1}
+                  d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
+                />
+              </svg>
+            </div>
+          )}
+        </div>
+      )}
 
-      {/* Inline Text Editor */}
-      {editable && onTextChange && onPositionChange ? (
+      {/* The facing-page layout uses the side panel to keep the spread unobstructed. */}
+      {!pictureAndText && editable && onTextChange && onPositionChange ? (
         <InlineTextEditor
           value={page.textContent}
           textPosition={page.textPosition}
@@ -113,24 +85,36 @@ function PagePreview({
           onBlur={onSave}
         />
       ) : (
-        /* Static Text Display */
-        <div
-          className={cn(
-            "absolute left-0 right-0 p-4 text-center",
-            page.textPosition === "top" && "top-0",
-            page.textPosition === "middle" && "top-1/2 -translate-y-1/2",
-            page.textPosition === "bottom" && "bottom-0"
-          )}
-        >
-          <div className="bg-white/80 backdrop-blur-sm rounded-lg p-3 max-w-xs mx-auto">
-            <p
-              className="text-gray-800 whitespace-pre-line"
-              style={{ fontSize: `${page.fontSize || 14}px` }}
+        page.textContent && (
+          /* Static Text Display */
+          <div
+            className={cn(
+              "absolute left-0 right-0 p-[4cqw] text-center",
+              page.textPosition === "top" && "top-0",
+              page.textPosition === "middle" && "top-1/2 -translate-y-1/2",
+              page.textPosition === "bottom" && "bottom-0",
+            )}
+          >
+            <div
+              className={
+                wordsOnly
+                  ? e.prose
+                  : "bg-white/80 backdrop-blur-sm rounded-lg p-[3cqw] max-w-xs mx-auto"
+              }
             >
-              {page.textContent}
-            </p>
+              <p
+                className="text-ink whitespace-pre-line font-display break-words"
+                style={{
+                  fontSize: wordsOnly
+                    ? size / 5 + "cqw"
+                    : "min(" + size + "px, " + size / 2.6 + "cqw)",
+                }}
+              >
+                {page.textContent}
+              </p>
+            </div>
           </div>
-        </div>
+        )
       )}
 
       {/* Bleed/Safety Margins */}
@@ -141,7 +125,8 @@ function PagePreview({
           {/* Safety margin (inner) - green */}
           <div className="absolute inset-4 border-2 border-green-500/30 border-dashed pointer-events-none" />
           <div className="absolute top-2 right-2 text-xs bg-black/50 text-white px-2 py-1 rounded">
-            <span className="text-red-400">Bleed</span> / <span className="text-green-400">Safe</span>
+            <span className="text-red-400">Bleed</span> /{" "}
+            <span className="text-green-400">Safe</span>
           </div>
         </>
       )}
@@ -152,453 +137,477 @@ function PagePreview({
 function SpreadPreview({
   leftPage,
   rightPage,
-  book,
   showMargins,
+  paired,
+  pictureAndText,
+  selected,
+  onSelect,
 }: {
-  leftPage: BookPage | null;
-  rightPage: BookPage | null;
-  book: Book;
+  leftPage: BookPage;
+  rightPage: BookPage;
   showMargins: boolean;
+  paired: boolean;
+  pictureAndText?: boolean;
+  selected: BookPage;
+  onSelect: (side: number) => void;
 }) {
   return (
-    <div className="flex gap-2 justify-center">
-      <div className="w-1/2 max-w-xs">
-        {leftPage ? (
-          <PagePreview page={leftPage} book={book} showMargins={showMargins} />
-        ) : (
-          <div className="aspect-square bg-gray-100 rounded-lg flex items-center justify-center text-gray-400">
-            Inside Cover
-          </div>
-        )}
-      </div>
-      <div className="w-1/2 max-w-xs">
-        {rightPage ? (
-          <PagePreview page={rightPage} book={book} showMargins={showMargins} />
-        ) : (
-          <div className="aspect-square bg-gray-100 rounded-lg flex items-center justify-center text-gray-400">
-            Back Cover
-          </div>
-        )}
-      </div>
+    <div
+      className={cn(
+        e.spread,
+        paired
+          ? "overflow-hidden rounded-lg shadow-lg [&>div>div]:rounded-none [&>div>div]:shadow-none"
+          : "gap-2",
+      )}
+    >
+      {[leftPage, rightPage].map((page, side) => (
+        <div key={page._id} className="relative min-w-0 flex-1 [container-type:inline-size]">
+          <PagePreview page={page} pictureAndText={pictureAndText} showMargins={showMargins} />
+          <button
+            type="button"
+            aria-label={`Select page ${page.pageNumber} for editing`}
+            aria-pressed={selected._id === page._id}
+            className={e.half}
+            onClick={() => onSelect(side)}
+          />
+        </div>
+      ))}
     </div>
   );
 }
 
-export default function BookEditorPage({
-  params,
+export default function BookEditorPage({ params }: { params: Promise<{ bookId: string }> }) {
+  const bookId = use(params).bookId as Id<"books">;
+  const book = useQuery(api.books.queries.getBook, { bookId });
+  const pages = useQuery(api.pages.queries.getBookPagesWithImages, { bookId });
+  const access = useQuery(api.books.queries.illustrationStatus, { bookId });
+  if (book === undefined || !pages || access === undefined)
+    return <Loading>Opening your book…</Loading>;
+  if (!book || !access)
+    return (
+      <PageState title="This book isn’t available">
+        <BookLink href="/dashboard">Back to my books</BookLink>
+      </PageState>
+    );
+  if (!pages.length || book.status === "generating" || (access.size && !access.ready)) {
+    return (
+      <PageState title={book.title}>
+        <BookLink href={"/book/" + bookId + "/generating"}>
+          {book.awaitingApproval ? "Review your story" : "Continue creating"}
+        </BookLink>
+      </PageState>
+    );
+  }
+  return <BookEditor key={bookId} book={book} livePages={pages} access={access} />;
+}
+
+function BookEditor({
+  book,
+  livePages,
+  access,
 }: {
-  params: Promise<{ bookId: string }>;
+  book: Book;
+  livePages: BookPage[];
+  access: Access;
 }) {
-  const { bookId } = use(params);
-  const router = useRouter();
-
-  // In real implementation, fetch from Convex:
-  // const book = useQuery(api.books.getBook, { bookId });
-  // const pages = useQuery(api.pages.getBookPagesWithImages, { bookId });
-
-  const book = mockBook;
-  const [pages, setPages] = useState<BookPage[]>(() => createMockPages());
+  const bookId = book._id;
+  const updateText = useMutation(api.pages.mutations.updatePageText);
+  const reorderPages = useMutation(api.pages.mutations.reorderPages);
+  const createPdf = useAction(api.pdf.actions.generateInteriorPdf);
+  const [exporting, setExporting] = useState(false);
+  const [error, setError] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, TextDraft>>({});
+  const [saveStatus, setSaveStatus] = useState<"idle" | "pending" | "saving" | "saved" | "error">(
+    "idle",
+  );
+  const [lastSaved, setLastSaved] = useState<Date | null>(null);
+  const pending = useRef<Record<string, TextDraft>>({});
+  const pages = livePages.map((p) => ({ ...p, ...drafts[p._id] }));
 
   const [selectedPageIndex, setSelectedPageIndex] = useState(0);
-  const [viewMode, setViewMode] = useState<"single" | "spread">("single");
+  const [viewMode, setViewMode] = useState<"single" | "spread">(
+    book.pictureAndText ? "spread" : "single",
+  );
   const [showMargins, setShowMargins] = useState(false);
+  const [selectedTool, setTool] = useState<"words" | "pictures">("words");
   const [showThumbnails, setShowThumbnails] = useState(true);
 
-  const selectedPage = pages[selectedPageIndex];
-  const leftPage = viewMode === "spread" ? pages[selectedPageIndex] : null;
-  const rightPage = viewMode === "spread" ? pages[selectedPageIndex + 1] : null;
+  const selectedPage = pages[selectedPageIndex] ?? pages[0];
+  const paired = !!book.pairedSpreads;
+  const wordsOnly = isTextPage(selectedPage, book.pictureAndText);
+  const tool = book.pictureAndText ? (wordsOnly ? "words" : "pictures") : selectedTool;
+  const front = book.pictureAndText && selectedPage.pageType === "title";
+  const dedication = selectedPage.pageType === "dedication";
+  const limit = wordsOnly ? pageTextLimit(selectedPage.pageNumber) : MAX_CHARACTERS;
+  const spread = viewMode === "spread";
+  const start = spread && paired ? spreadStart(selectedPageIndex) : selectedPageIndex;
+  const twoPages =
+    spread && (!paired || pages[start]?.pageType === "story") && start + 1 < pages.length;
 
-  // Memoize the current page data for auto-save
-  const currentPageData = useMemo(
-    () => ({
-      pageId: selectedPage._id,
-      textContent: selectedPage.textContent,
-      textPosition: selectedPage.textPosition,
-      fontSize: selectedPage.fontSize,
-      imagePrompt: selectedPage.imagePrompt,
-    }),
-    [selectedPage._id, selectedPage.textContent, selectedPage.textPosition, selectedPage.fontSize, selectedPage.imagePrompt]
-  );
-
-  // Auto-save hook
-  const handleAutoSave = useCallback(
-    async (data: typeof currentPageData) => {
-      // In real implementation, call Convex mutation:
-      // await updatePageText({ pageId: data.pageId, textContent: data.textContent, textPosition: data.textPosition });
-      console.log("Auto-saving page:", data.pageId);
-
-      // Simulate API call
-      await new Promise((resolve) => setTimeout(resolve, 500));
-
-      console.log("Auto-save complete for page:", data.pageId);
-    },
-    []
-  );
-
-  const { status: saveStatus, lastSaved, error: saveError, save: manualSave } = useAutoSave({
-    data: currentPageData,
-    onSave: handleAutoSave,
-    debounceMs: 2000,
-    enabled: true,
-  });
-
-  // Update handlers for inline text editing
-  const updatePage = useCallback((pageIndex: number, updates: Partial<BookPage>) => {
-    setPages((prevPages) =>
-      prevPages.map((page, index) =>
-        index === pageIndex ? { ...page, ...updates } : page
-      )
-    );
-  }, []);
-
-  const handleTextChange = useCallback(
-    (text: string) => {
-      updatePage(selectedPageIndex, { textContent: text });
-    },
-    [selectedPageIndex, updatePage]
-  );
-
-  const handlePositionChange = useCallback(
-    (position: "top" | "middle" | "bottom") => {
-      updatePage(selectedPageIndex, { textPosition: position });
-    },
-    [selectedPageIndex, updatePage]
-  );
-
-  const handleFontSizeChange = useCallback(
-    (size: number) => {
-      updatePage(selectedPageIndex, { fontSize: size });
-    },
-    [selectedPageIndex, updatePage]
-  );
-
-  const handleImagePromptChange = useCallback(
-    (prompt: string) => {
-      updatePage(selectedPageIndex, { imagePrompt: prompt });
-    },
-    [selectedPageIndex, updatePage]
-  );
-
-  const handleRegenerate = useCallback(
-    async (newPrompt?: string) => {
-      // In real implementation, call Convex action:
-      // await regeneratePageImage({ pageId: selectedPage._id, newPrompt });
-      console.log("Regenerating image for page:", selectedPage._id, "with prompt:", newPrompt);
-
-      // Simulate API call
-      await new Promise((resolve) => setTimeout(resolve, 2000));
-
-      // Update regeneration count
-      updatePage(selectedPageIndex, {
-        imageGenerationCount: selectedPage.imageGenerationCount + 1,
-        // In real implementation, the imageUrl would be updated by the mutation
-      });
-
-      console.log("Image regenerated successfully");
-    },
-    [selectedPageIndex, selectedPage, updatePage]
-  );
-
-  const handleReorder = useCallback(
-    (fromIndex: number, toIndex: number) => {
-      // In real implementation, call Convex mutation:
-      // await reorderPages({ bookId, fromIndex, toIndex });
-      setPages((prevPages) => {
-        const newPages = [...prevPages];
-        const [movedPage] = newPages.splice(fromIndex, 1);
-        newPages.splice(toIndex, 0, movedPage);
-
-        // Update page numbers
-        return newPages.map((page, index) => ({
-          ...page,
-          pageNumber: index + 1,
-        }));
-      });
-
-      // Adjust selection if needed
-      if (selectedPageIndex === fromIndex) {
-        setSelectedPageIndex(toIndex);
-      } else if (fromIndex < selectedPageIndex && toIndex >= selectedPageIndex) {
-        setSelectedPageIndex(selectedPageIndex - 1);
-      } else if (fromIndex > selectedPageIndex && toIndex <= selectedPageIndex) {
-        setSelectedPageIndex(selectedPageIndex + 1);
+  // Track edits by page so changing pages during the debounce never loses text.
+  const manualSave = useCallback(async () => {
+    const changed = Object.values(pending.current);
+    if (!changed.length) return true;
+    setSaveStatus("saving");
+    try {
+      await Promise.all(
+        changed.map(({ _id, ...fields }) => updateText({ pageId: _id, ...fields })),
+      );
+      const rest = { ...pending.current };
+      for (const draft of changed) {
+        if (rest[draft._id] === draft) delete rest[draft._id];
       }
+      pending.current = rest;
+      setDrafts(rest);
+      setLastSaved(new Date());
+      setSaveStatus(Object.keys(rest).length ? "pending" : "saved");
+      return !Object.keys(rest).length;
+    } catch {
+      setSaveStatus("error");
+      return false;
+    }
+  }, [updateText]);
 
-      console.log("Reordered page from", fromIndex, "to", toIndex);
+  useEffect(() => {
+    if (saveStatus !== "pending") return;
+    const timer = setTimeout(manualSave, 900);
+    return () => clearTimeout(timer);
+  }, [drafts, saveStatus, manualSave]);
+
+  useEffect(
+    () => () => {
+      void manualSave();
     },
-    [selectedPageIndex]
+    [manualSave],
   );
 
-  const handlePrevPage = () => {
-    const step = viewMode === "spread" ? 2 : 1;
-    setSelectedPageIndex((prev) => Math.max(0, prev - step));
-  };
+  function updatePage(fields: Partial<TextDraft>) {
+    const { _id, textContent, textPosition, fontSize } = selectedPage;
+    const previous = pending.current[_id] ?? { _id, textContent, textPosition, fontSize };
+    pending.current = { ...pending.current, [_id]: { ...previous, ...fields } };
+    setDrafts(pending.current);
+    setSaveStatus("pending");
+  }
+  const handleTextChange = (textContent: string) => updatePage({ textContent });
+  const handlePositionChange = (textPosition: BookPage["textPosition"]) =>
+    updatePage({ textPosition });
+  const handleFontSizeChange = (fontSize: number) => updatePage({ fontSize });
 
-  const handleNextPage = () => {
-    const step = viewMode === "spread" ? 2 : 1;
-    setSelectedPageIndex((prev) => Math.min(pages.length - 1, prev + step));
-  };
+  async function handleReorder(from: number, to: number) {
+    if (pages[from].pageType !== "story" || pages[to].pageType !== "story") return;
+    const pageIds = pages.map((p) => p._id);
+    if (paired) {
+      if (spreadStart(from) === spreadStart(to)) return;
+      pageIds.splice(spreadStart(to), 0, ...pageIds.splice(spreadStart(from), 2));
+    } else {
+      pageIds.splice(to, 0, ...pageIds.splice(from, 1));
+    }
+    setError("");
+    try {
+      await reorderPages({ bookId, pageIds });
+      setSelectedPageIndex(pageIds.indexOf(selectedPage._id));
+    } catch {
+      setError("Couldn’t reorder the pages. Please try again.");
+    }
+  }
 
-  const canGoPrev = selectedPageIndex > 0;
-  const canGoNext = viewMode === "spread"
-    ? selectedPageIndex < pages.length - 2
-    : selectedPageIndex < pages.length - 1;
+  async function downloadPdf() {
+    setExporting(true);
+    setError("");
+    try {
+      if (!(await manualSave())) throw new Error();
+      const { url } = await createPdf({ bookId, digital: true });
+      if (!url) throw new Error();
+      window.location.assign(url);
+    } catch {
+      setError("Couldn’t export your book. Check that your changes are saved and try again.");
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  function turnTo(index: number) {
+    // Keep the same side selected through a page turn, defaulting to the words.
+    const right = wordsOnly && spread && pages[index]?.pageType === "story";
+    setSelectedPageIndex(right ? index + 1 : index);
+  }
+  const handlePrevPage = () => turnTo(Math.max(0, start - (spread ? 2 : 1)));
+  const next = start + (twoPages ? 2 : 1);
+  const handleNextPage = () => turnTo(Math.min(pages.length - 1, next));
+  const canGoPrev = start > 0;
+  const canGoNext = next < pages.length;
+  const review = Object.keys(drafts).length ? undefined : book.artReview;
 
   return (
-    <div className="h-[calc(100vh-8rem)] flex flex-col">
-      {/* Header */}
-      <div className="flex items-center justify-between pb-4 border-b">
-        <div className="flex items-center gap-4">
-          <div>
-            <h1 className="text-xl font-bold text-gray-900">{book.title}</h1>
-            <p className="text-sm text-gray-500">
-              {book.authorName ? `by ${book.authorName}` : "Draft"} • {pages.length} pages
-            </p>
+    <div className={e.editor}>
+      <div className={e.bookBar}>
+        <div>
+          <h1 className={s.title}>{book.title}</h1>
+          <div className={e.byline}>
+            {book.authorName && <span>By {book.authorName}</span>}
+            <span>{pages.length} pages</span>
+            <SaveStatusIndicator
+              status={saveStatus}
+              lastSaved={lastSaved}
+              error={saveStatus === "error" ? new Error("Couldn’t save your changes.") : null}
+              onRetry={manualSave}
+            />
           </div>
-          <SaveStatusIndicator
-            status={saveStatus}
-            lastSaved={lastSaved}
-            error={saveError}
-            onRetry={manualSave}
-          />
         </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={manualSave}
-            disabled={saveStatus === "saving" || saveStatus === "idle"}
-          >
-            {saveStatus === "saving" ? "Saving..." : "Save"}
-          </Button>
+        <div className={e.actions}>
           <Button
             variant="outline"
             size="sm"
-            onClick={() => router.push(`/book/${bookId}/order`)}
+            onClick={manualSave}
+            disabled={saveStatus === "saving" || saveStatus === "idle" || saveStatus === "saved"}
           >
-            Order Print
+            <Icon name="save" size={17} />
+            {saveStatus === "saving" ? "Saving…" : "Save"}
           </Button>
-          <Button size="sm">Finalize Book</Button>
+          <Button
+            onClick={downloadPdf}
+            isLoading={exporting}
+            disabled={
+              saveStatus === "saving" ||
+              access.job?.status === "pending" ||
+              access.job?.status === "in_progress"
+            }
+          >
+            <Icon name="book" size={19} />
+            Open PDF
+          </Button>
         </div>
       </div>
-
-      {/* Main Editor */}
-      <div className="flex-1 flex overflow-hidden mt-4 gap-4">
-        {/* Thumbnail Sidebar */}
-        {showThumbnails && (
-          <div className="w-24 lg:w-32 flex-shrink-0 overflow-y-auto pr-2">
+      {error && (
+        <p role="alert" className="notice notice-error">
+          {error}
+        </p>
+      )}
+      {review && (
+        <div className={e.review} role="status">
+          {review.status === "unavailable" ? (
+            <p>We couldn’t check the illustrations. Your book is ready to read.</p>
+          ) : review.status !== "checked" ? (
+            <p>
+              <Icon name="search" size={18} /> Checking how the pictures and words fit together…
+            </p>
+          ) : review.issues.length === 0 ? (
+            <p>
+              <Icon name="check" size={18} /> We found no continuity issues across the 11 scenes.
+            </p>
+          ) : (
+            <details>
+              <summary>
+                {review.issues.length === 1
+                  ? "One scene to check"
+                  : review.issues.length + " scenes to check"}
+              </summary>
+              <ul>
+                {review.issues.map(({ sceneNumber, issue }) => (
+                  <li key={sceneNumber}>
+                    <button
+                      type="button"
+                      className={s.link}
+                      onClick={() => {
+                        setViewMode("spread");
+                        setSelectedPageIndex(sceneNumber * 2 - 1);
+                        setTool("pictures");
+                      }}
+                    >
+                      Pages {sceneNumber * 2}–{sceneNumber * 2 + 1}
+                    </button>{" "}
+                    {issue}
+                  </li>
+                ))}
+              </ul>
+              <p>These suggestions are optional. Opening a page won’t use a revision.</p>
+            </details>
+          )}
+        </div>
+      )}
+      <div className={e.workspace}>
+        <section className={s.paper + " " + e.canvas} aria-label="Page preview">
+          <div className={e.controls}>
+            <div className={e.modes} role="group" aria-label="Book view">
+              <button aria-pressed={!spread} onClick={() => setViewMode("single")}>
+                Single page
+              </button>
+              <button aria-pressed={spread} onClick={() => setViewMode("spread")}>
+                <Icon name="book" size={17} />
+                Spread
+              </button>
+            </div>
+            <button
+              hidden={!!(front || dedication)}
+              className={e.guides}
+              aria-pressed={showMargins}
+              onClick={() => setShowMargins(!showMargins)}
+            >
+              <span>{showMargins && <Icon name="check" size={14} />}</span>Margins
+            </button>
+          </div>
+          <div className={e.stage}>
+            {front ? (
+              <div className={e.page}>
+                <BookCover
+                  title={book.title}
+                  byline={book.coverByline}
+                  cover={access.coverUrl ?? undefined}
+                />
+              </div>
+            ) : dedication ? (
+              <div className={e.page}>
+                <DedicationPage note={selectedPage.textContent} />
+              </div>
+            ) : twoPages ? (
+              <SpreadPreview
+                leftPage={pages[start]}
+                rightPage={pages[start + 1]}
+                paired={paired}
+                pictureAndText={book.pictureAndText}
+                selected={selectedPage}
+                onSelect={(side) => setSelectedPageIndex(start + side)}
+                showMargins={showMargins}
+              />
+            ) : (
+              <PagePreview
+                key={selectedPage._id}
+                page={selectedPage}
+                pictureAndText={book.pictureAndText}
+                showMargins={showMargins}
+                onTextChange={handleTextChange}
+                onPositionChange={handlePositionChange}
+                onFontSizeChange={handleFontSizeChange}
+                onSave={manualSave}
+              />
+            )}
+          </div>
+          <nav className={e.turn} aria-label="Page navigation">
+            <button aria-label="Previous page" onClick={handlePrevPage} disabled={!canGoPrev}>
+              <Icon name="back" />
+            </button>
+            <span aria-live="polite">
+              {twoPages
+                ? "Pages " + (start + 1) + "–" + (start + 2)
+                : "Page " + (selectedPageIndex + 1)}{" "}
+              of {pages.length}
+            </span>
+            <button aria-label="Next page" onClick={handleNextPage} disabled={!canGoNext}>
+              <Icon name="next" />
+            </button>
+          </nav>
+          <div className={e.rail}>
+            <button
+              aria-expanded={showThumbnails}
+              aria-controls="thumbnails"
+              onClick={() => setShowThumbnails(!showThumbnails)}
+            >
+              <Icon name="book" size={18} /> {showThumbnails ? "Hide pages" : "Show pages"}
+            </button>
+            {showThumbnails && (
+              <p>
+                {paired ? "Drag a page to move its whole spread." : "Drag pages to rearrange them."}
+              </p>
+            )}
+          </div>
+          <div id="thumbnails" hidden={!showThumbnails}>
             <PageThumbnailGrid
+              coverUrl={access.coverUrl}
               pages={pages}
+              pictureAndText={book.pictureAndText}
               selectedPageIndex={selectedPageIndex}
               onSelectPage={setSelectedPageIndex}
               onReorder={handleReorder}
             />
           </div>
-        )}
-
-        {/* Preview Panel */}
-        <div className="flex-1 flex flex-col min-w-0">
-          {/* View Controls */}
-          <div className="flex items-center justify-between mb-4">
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => setShowThumbnails(!showThumbnails)}
-                className={cn(
-                  "p-2 rounded-lg transition-colors",
-                  showThumbnails ? "bg-gray-100" : "hover:bg-gray-100"
-                )}
-                title="Toggle thumbnails"
-              >
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"
-                  />
-                </svg>
-              </button>
-              <div className="border-l h-6 mx-2" />
-              <button
-                onClick={() => setViewMode("single")}
-                className={cn(
-                  "p-2 rounded-lg transition-colors",
-                  viewMode === "single" ? "bg-primary-100 text-primary-600" : "hover:bg-gray-100"
-                )}
-                title="Single page view"
-              >
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"
-                  />
-                </svg>
-              </button>
-              <button
-                onClick={() => setViewMode("spread")}
-                className={cn(
-                  "p-2 rounded-lg transition-colors",
-                  viewMode === "spread" ? "bg-primary-100 text-primary-600" : "hover:bg-gray-100"
-                )}
-                title="Spread view"
-              >
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"
-                  />
-                </svg>
-              </button>
-              <div className="border-l h-6 mx-2" />
-              <button
-                onClick={() => setShowMargins(!showMargins)}
-                className={cn(
-                  "p-2 rounded-lg transition-colors",
-                  showMargins ? "bg-primary-100 text-primary-600" : "hover:bg-gray-100"
-                )}
-                title="Toggle bleed/safety margins"
-              >
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4"
-                  />
-                </svg>
-              </button>
-            </div>
-
-            {/* Page Navigation */}
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handlePrevPage}
-                disabled={!canGoPrev}
-                className="p-2 rounded-lg hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-                </svg>
-              </button>
-              <span className="text-sm text-gray-600 min-w-[80px] text-center">
-                {viewMode === "spread"
-                  ? `${selectedPageIndex + 1}-${Math.min(selectedPageIndex + 2, pages.length)} of ${pages.length}`
-                  : `${selectedPageIndex + 1} of ${pages.length}`}
-              </span>
-              <button
-                onClick={handleNextPage}
-                disabled={!canGoNext}
-                className="p-2 rounded-lg hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                </svg>
-              </button>
-            </div>
-          </div>
-
-          {/* Page Preview Area */}
-          <div className="flex-1 flex items-center justify-center bg-gray-50 rounded-xl p-8 overflow-auto relative">
-            {viewMode === "single" ? (
-              <PagePreview
-                page={selectedPage}
-                book={book}
-                showMargins={showMargins}
-                onTextChange={handleTextChange}
-                onPositionChange={handlePositionChange}
-                onFontSizeChange={handleFontSizeChange}
-                editable={true}
-              />
-            ) : (
-              <SpreadPreview
-                leftPage={leftPage}
-                rightPage={rightPage}
-                book={book}
-                showMargins={showMargins}
-              />
-            )}
-          </div>
-        </div>
-
-        {/* Edit Panel */}
-        <div className="w-72 lg:w-80 flex-shrink-0 bg-white rounded-xl border p-4 overflow-y-auto">
-          <h2 className="font-semibold text-gray-900 mb-4">
-            Page {selectedPageIndex + 1} Settings
+        </section>
+        <aside className={s.paper + " " + e.tools} aria-label="Edit page">
+          <h2 className={s.title}>
+            {front ? "Front cover" : dedication ? "Dedication" : "Page " + (selectedPageIndex + 1)}
           </h2>
-
-          <div className="space-y-4">
-            {/* Page Type Badge */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Page Type
-              </label>
-              <span className="inline-block px-3 py-1 text-sm rounded-full bg-gray-100 text-gray-700">
-                {selectedPage.pageType === "title"
-                  ? "Title Page"
-                  : selectedPage.pageType === "back_cover"
-                  ? "Back Cover"
-                  : "Story Page"}
-              </span>
+          {front && (
+            <>
+              <p>Open your book to check the pictures and words together.</p>
+              <button type="button" onClick={handleNextPage} className={s.link}>
+                Open book <Icon name="next" size={17} />
+              </button>
+            </>
+          )}
+          {access.ready && !book.pictureAndText && (
+            <div className={e.modes} role="group" aria-label="Edit tools">
+              <button aria-pressed={tool === "words"} onClick={() => setTool("words")}>
+                <Icon name="edit" size={17} />
+                Text
+              </button>
+              <button aria-pressed={tool === "pictures"} onClick={() => setTool("pictures")}>
+                <Icon name="brush" size={17} />
+                Art
+              </button>
             </div>
-
-            {/* Text Content */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Text Content
+          )}
+          {!front && (
+            <div hidden={tool !== "words" && (!!book.pictureAndText || access.ready)}>
+              <label htmlFor="page-text">
+                {dedication ? "A note for your reader (optional)" : "Page text"}
               </label>
               <textarea
+                id="page-text"
+                placeholder={
+                  dedication ? "For all the places we’ll go together…" : "Add words to this page…"
+                }
                 value={selectedPage.textContent}
-                onChange={(e) => handleTextChange(e.target.value)}
-                rows={4}
-                className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+                maxLength={Math.max(limit, selectedPage.textContent.length)}
+                onChange={(event) => handleTextChange(event.target.value)}
+                rows={5}
+                aria-describedby="page-characters"
               />
-              <p className="text-xs text-gray-500 mt-1">
-                {selectedPage.textContent.length}/200 characters
-              </p>
-            </div>
-
-            {/* Text Position */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Text Position
-              </label>
-              <div className="flex gap-2">
-                {(["top", "middle", "bottom"] as const).map((position) => (
-                  <button
-                    key={position}
-                    onClick={() => handlePositionChange(position)}
-                    className={cn(
-                      "flex-1 py-2 px-3 rounded-lg text-sm font-medium transition-colors",
-                      selectedPage.textPosition === position
-                        ? "bg-primary-100 text-primary-700 border-2 border-primary-500"
-                        : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                    )}
+              <small id="page-characters">
+                {selectedPage.textContent.length} / {limit} characters
+              </small>
+              {!dedication && (
+                <>
+                  <fieldset>
+                    <legend>Text position</legend>
+                    <div className={e.positions}>
+                      {(["top", "middle", "bottom"] as const).map((position) => (
+                        <button
+                          key={position}
+                          aria-pressed={selectedPage.textPosition === position}
+                          onClick={() => handlePositionChange(position)}
+                        >
+                          {position}
+                        </button>
+                      ))}
+                    </div>
+                  </fieldset>
+                  <label htmlFor="font-size">Text size</label>
+                  <select
+                    id="font-size"
+                    value={
+                      selectedPage.fontSize ??
+                      (wordsOnly ? (selectedPage.pageType === "title" ? 24 : 18) : 14)
+                    }
+                    onChange={(event) => handleFontSizeChange(Number(event.target.value))}
                   >
-                    {position.charAt(0).toUpperCase() + position.slice(1)}
-                  </button>
-                ))}
-              </div>
+                    {FONT_SIZES.map((size) => (
+                      <option key={size} value={size}>
+                        {size} px
+                      </option>
+                    ))}
+                  </select>
+                </>
+              )}
             </div>
-
-            {/* Image Regenerator */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Illustration
-              </label>
-              <ImageRegenerator
-                imageUrl={selectedPage.imageUrl}
-                imagePrompt={selectedPage.imagePrompt}
-                regenerationCount={selectedPage.imageGenerationCount}
-                onRegenerate={handleRegenerate}
-                onPromptChange={handleImagePromptChange}
-              />
+          )}
+          {access.ready && !wordsOnly && (
+            <div hidden={tool !== "pictures"}>
+              <IllustrationTools key={selectedPage._id} page={selectedPage} access={access} />
             </div>
-          </div>
-        </div>
+          )}
+          <Link href={"/book/" + bookId + "/order"} className={s.link}>
+            Hardcover preview
+          </Link>
+        </aside>
       </div>
     </div>
   );

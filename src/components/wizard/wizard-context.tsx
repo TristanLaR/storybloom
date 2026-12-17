@@ -22,6 +22,7 @@ export interface Character {
   description: string;
   relationship?: string;
   referenceImage?: File;
+  referenceImageId?: string;
   referenceImagePreview?: string;
 }
 
@@ -40,7 +41,6 @@ export type WizardStep =
   | "title"
   | "theme"
   | "characters"
-  | "setting"
   | "style"
   | "review";
 
@@ -48,7 +48,6 @@ const STEPS: WizardStep[] = [
   "title",
   "theme",
   "characters",
-  "setting",
   "style",
   "review",
 ];
@@ -57,7 +56,6 @@ const STEP_LABELS: Record<WizardStep, string> = {
   title: "Title",
   theme: "Theme",
   characters: "Characters",
-  setting: "Setting",
   style: "Art Style",
   review: "Review",
 };

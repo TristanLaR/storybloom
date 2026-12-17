@@ -12,20 +12,32 @@ interface WizardContainerProps {
 function WizardContent({ children }: { children: ReactNode }) {
   const { currentStep, stepLabels } = useWizard();
 
+  const stepEmojis: Record<string, string> = {
+    theme: "✨",
+    style: "🎨",
+    characters: "👤",
+    title: "📝",
+    setting: "🏰",
+    review: "📖",
+  };
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       {/* Step Indicator */}
       <StepIndicator />
 
-      {/* Step Title */}
+      {/* Step Header */}
       <div className="text-center">
-        <h2 className="text-2xl font-bold text-gray-900">
+        <span className="text-3xl mb-2 block">{stepEmojis[currentStep] || "✨"}</span>
+        <h2 className="text-display text-2xl text-gray-900">
           {stepLabels[currentStep]}
         </h2>
       </div>
 
       {/* Step Content */}
-      <div className="min-h-[300px]">{children}</div>
+      <div className="card p-6">
+        {children}
+      </div>
 
       {/* Navigation */}
       <WizardNavigation />

@@ -3,8 +3,8 @@
 import { useState, useRef, useEffect } from "react";
 import { cn } from "@/lib/utils";
 
-const MAX_CHARACTERS = 200;
-const FONT_SIZES = [12, 14, 16, 18, 20, 24];
+export const MAX_CHARACTERS = 200;
+export const FONT_SIZES = [12, 14, 16, 18, 20, 24];
 
 interface InlineTextEditorProps {
   value: string;
@@ -71,9 +71,10 @@ export function InlineTextEditor({
       ref={containerRef}
       className={cn(
         "absolute left-0 right-0 p-4 text-center transition-all",
+        !value && !isEditing && !showControls && "opacity-0 focus-within:opacity-100",
         textPosition === "top" && "top-0",
         textPosition === "middle" && "top-1/2 -translate-y-1/2",
-        textPosition === "bottom" && "bottom-0"
+        textPosition === "bottom" && "bottom-0",
       )}
       onMouseEnter={() => !disabled && setShowControls(true)}
       onMouseLeave={() => !isEditing && setShowControls(false)}
@@ -81,22 +82,32 @@ export function InlineTextEditor({
       {/* Text Display / Editor */}
       <div
         className={cn(
-          "bg-white/90 backdrop-blur-sm rounded-lg p-3 max-w-xs mx-auto relative group",
+          "bg-[#fffef4ee] backdrop-blur-sm rounded-lg p-3 max-w-xs mx-auto relative group",
           !disabled && "cursor-text hover:ring-2 hover:ring-primary-300",
-          isEditing && "ring-2 ring-primary-500"
+          isEditing && "ring-2 ring-primary-500",
         )}
+        role={disabled || isEditing ? undefined : "button"}
+        tabIndex={disabled || isEditing ? undefined : 0}
+        onKeyDown={(event) => {
+          if (!disabled && !isEditing && (event.key === "Enter" || event.key === " ")) {
+            event.preventDefault();
+            setIsEditing(true);
+          }
+        }}
         onClick={() => !disabled && setIsEditing(true)}
       >
         {isEditing ? (
           <div className="space-y-2">
             <textarea
               ref={textareaRef}
+              aria-label="Edit words on the page"
+              maxLength={Math.max(MAX_CHARACTERS, value.length)}
               value={value}
               onChange={(e) => onChange(e.target.value)}
               onKeyDown={handleKeyDown}
               className={cn(
-                "w-full bg-transparent text-gray-800 resize-none focus:outline-none text-center",
-                isOverLimit && "text-red-500"
+                "w-full bg-transparent font-display text-ink resize-none focus:outline-none text-center",
+                isOverLimit && "text-red-500",
               )}
               style={{ fontSize: `${fontSize}px` }}
               rows={Math.max(3, value.split("\n").length)}
@@ -104,23 +115,16 @@ export function InlineTextEditor({
             />
 
             {/* Character Count */}
-            <div
-              className={cn(
-                "text-xs text-right",
-                isOverLimit ? "text-red-500" : "text-gray-400"
-              )}
-            >
+            <div className={cn("text-xs text-right", isOverLimit ? "text-red-500" : "text-gray-400")}>
               {characterCount}/{MAX_CHARACTERS} characters • {wordCount} words
             </div>
           </div>
         ) : (
           <p
-            className="text-gray-800 whitespace-pre-line"
+            className="text-ink font-display whitespace-pre-line break-words"
             style={{ fontSize: `${fontSize}px` }}
           >
-            {value || (
-              <span className="text-gray-400 italic">Click to add text...</span>
-            )}
+            {value || <span className="text-gray-400 italic">Click to add text...</span>}
           </p>
         )}
 
@@ -146,15 +150,18 @@ export function InlineTextEditor({
                 }}
                 className={cn(
                   "p-1.5 rounded text-xs font-medium transition-colors",
-                  textPosition === pos
-                    ? "bg-primary-500 text-white"
-                    : "hover:bg-gray-100 text-gray-600"
+                  textPosition === pos ? "bg-primary-500 text-white" : "hover:bg-gray-100 text-gray-600",
                 )}
                 title={`Position: ${pos}`}
               >
                 {pos === "top" && (
                   <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 10l7-7m0 0l7 7m-7-7v18" />
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M5 10l7-7m0 0l7 7m-7-7v18"
+                    />
                   </svg>
                 )}
                 {pos === "middle" && (
@@ -164,7 +171,12 @@ export function InlineTextEditor({
                 )}
                 {pos === "bottom" && (
                   <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M19 14l-7 7m0 0l-7-7m7 7V3"
+                    />
                   </svg>
                 )}
               </button>
@@ -204,7 +216,12 @@ export function InlineTextEditor({
                 title="Increase font size"
               >
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M12 4v16m8-8H4"
+                  />
                 </svg>
               </button>
             </div>

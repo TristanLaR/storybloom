@@ -14,7 +14,7 @@ const MAX_CHARACTERS = 4;
 interface CharacterTemplate {
   _id: string;
   name: string;
-  role: "main" | "supporting";
+  role?: "main" | "supporting";
   description: string;
   referenceImageId?: string;
   createdAt: number;
@@ -31,57 +31,37 @@ function CharacterCard({
   onDelete: () => void;
 }) {
   return (
-    <div className="flex items-start gap-4 p-4 bg-white border-2 border-gray-100 rounded-2xl hover:border-primary-200 hover:shadow-md transition-all group">
-      <div className="w-20 h-20 rounded-xl overflow-hidden bg-gradient-to-br from-primary-100 to-accent-100 flex-shrink-0 shadow-sm">
+    <div className="flex items-start gap-3 p-3 bg-white border border-gray-200 rounded-lg group hover:border-gray-300 transition-colors">
+      <div className="w-12 h-12 rounded-lg overflow-hidden bg-primary-100 flex-shrink-0 flex items-center justify-center">
         {character.referenceImagePreview ? (
-          <img
-            src={character.referenceImagePreview}
-            alt={character.name}
-            className="w-full h-full object-cover"
-          />
+          <img src={character.referenceImagePreview} alt={character.name} className="w-full h-full object-cover" />
         ) : (
-          <div className="w-full h-full flex items-center justify-center">
-            <span className="text-3xl">👤</span>
-          </div>
+          <span className="text-xl">👤</span>
         )}
       </div>
       <div className="flex-1 min-w-0">
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex-1 min-w-0">
-            <h4 className="font-bold text-gray-900 text-lg">{character.name}</h4>
-            <span
-              className={cn(
-                "inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-full mt-1.5",
-                character.role === "main"
-                  ? "bg-gradient-to-r from-primary-100 to-accent-100 text-primary-700"
-                  : "bg-gray-100 text-gray-600"
-              )}
-            >
-              {character.role === "main" ? "⭐ Main Character" : "Supporting"}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h4 className="font-semibold text-gray-900 text-sm truncate">{character.name}</h4>
+            <span className={cn(
+              "inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium rounded mt-1",
+              character.role === "main" ? "bg-primary-100 text-primary-700" : "bg-gray-100 text-gray-600"
+            )}>
+              {character.role === "main" ? "⭐ Main" : "Supporting"}
             </span>
-            {character.description && (
-              <p className="text-sm text-gray-600 mt-2 line-clamp-2">
-                {character.description}
-              </p>
-            )}
           </div>
-          <div className="flex gap-1 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
-            <button
-              onClick={onEdit}
-              className="p-2 text-gray-400 hover:text-primary-600 hover:bg-primary-50 rounded-xl transition-colors"
-              aria-label="Edit"
-            >
-              <span className="text-lg">✏️</span>
+          <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+            <button onClick={onEdit} className="p-1 text-gray-400 hover:text-primary-600 rounded" aria-label="Edit">
+              ✏️
             </button>
-            <button
-              onClick={onDelete}
-              className="p-2 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-xl transition-colors"
-              aria-label="Delete"
-            >
-              <span className="text-lg">🗑️</span>
+            <button onClick={onDelete} className="p-1 text-gray-400 hover:text-red-600 rounded" aria-label="Delete">
+              🗑️
             </button>
           </div>
         </div>
+        {character.description && (
+          <p className="text-xs text-gray-500 mt-1 line-clamp-2">{character.description}</p>
+        )}
       </div>
     </div>
   );
@@ -97,147 +77,110 @@ function CharacterForm({
   onCancel: () => void;
 }) {
   const [formData, setFormData] = useState<Partial<Character>>(
-    character || {
-      id: crypto.randomUUID(),
-      name: "",
-      role: "main",
-      description: "",
-    }
+    character || { id: crypto.randomUUID(), name: "", role: "main", description: "" }
   );
-  const [imagePreview, setImagePreview] = useState<string | undefined>(
-    character?.referenceImagePreview
-  );
+  const [imagePreview, setImagePreview] = useState<string | undefined>(character?.referenceImagePreview);
 
+  const [imageError, setImageError] = useState("");
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 2 * 1024 * 1024) {
+        setImageError("Choose a JPEG, PNG or WebP photo up to 2 MB.");
+        e.target.value = "";
+        return;
+      }
+      e.target.value = "";
+      setImageError("");
       setFormData((prev) => ({ ...prev, referenceImage: file }));
       const reader = new FileReader();
-      reader.onloadend = () => {
-        setImagePreview(reader.result as string);
-      };
+      reader.onloadend = () => setImagePreview(reader.result as string);
       reader.readAsDataURL(file);
     }
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (formData.name) {
-      onSave({
-        ...formData,
-        referenceImagePreview: imagePreview,
-      } as Character);
+    if (formData.name?.trim() && !imageError) {
+      onSave({ ...formData, referenceImagePreview: imagePreview } as Character);
     }
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-5 p-6 bg-white border-2 border-primary-100 rounded-2xl shadow-sm">
-      <div className="flex items-center gap-2">
-        <span className="text-xl">{character ? "✏️" : "✨"}</span>
-        <h3 className="text-lg font-bold text-gray-900">
-          {character ? "Edit Character" : "Add New Character"}
-        </h3>
+    <form onSubmit={handleSubmit} className="p-4 bg-gray-50 border border-gray-200 rounded-lg space-y-4">
+      <div className="flex items-center gap-2 text-sm font-semibold text-gray-700">
+        {character ? "✏️ Edit" : "➕ New"} Character
       </div>
 
-      <div className="flex gap-6">
-        {/* Image Upload */}
-        <div className="flex-shrink-0">
-          <label className="block w-28 h-28 rounded-2xl border-2 border-dashed border-gray-300 hover:border-primary-400 cursor-pointer overflow-hidden bg-gradient-to-br from-gray-50 to-white transition-colors">
-            {imagePreview ? (
-              <img
-                src={imagePreview}
-                alt="Preview"
-                className="w-full h-full object-cover"
-              />
-            ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center">
-                <span className="text-3xl mb-1">📸</span>
-                <span className="text-xs text-gray-500 text-center px-2">Add Photo</span>
-              </div>
-            )}
-            <input
-              type="file"
-              accept="image/*"
-              onChange={handleImageChange}
-              className="hidden"
-            />
-          </label>
-        </div>
-
-        <div className="flex-1 space-y-4">
-          {/* Character Name */}
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2">
-              Character Name
-            </label>
-            <input
-              type="text"
-              placeholder="e.g., Luna the Brave Fox"
-              value={formData.name || ""}
-              onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-              className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 font-medium transition-all"
-              required
-            />
-          </div>
-
-          {/* Character Role */}
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 mb-2">
-              Role
-            </label>
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => setFormData({ ...formData, role: "main" as CharacterRole })}
-                className={cn(
-                  "flex items-center gap-2 px-4 py-2.5 rounded-xl border-2 transition-all",
-                  formData.role === "main"
-                    ? "border-primary-500 bg-primary-50 text-primary-700"
-                    : "border-gray-200 text-gray-700 hover:border-gray-300"
-                )}
-              >
-                <span>⭐</span>
-                <span className="text-sm font-medium">Main Character</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFormData({ ...formData, role: "supporting" as CharacterRole })}
-                className={cn(
-                  "flex items-center gap-2 px-4 py-2.5 rounded-xl border-2 transition-all",
-                  formData.role === "supporting"
-                    ? "border-primary-500 bg-primary-50 text-primary-700"
-                    : "border-gray-200 text-gray-700 hover:border-gray-300"
-                )}
-              >
-                <span>👥</span>
-                <span className="text-sm font-medium">Supporting</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Description */}
-      <div>
-        <label className="block text-sm font-semibold text-gray-700 mb-2">
-          Description
+      {imageError && <p role="alert" className="text-sm text-red-700">{imageError}</p>}
+      {(imageError || imagePreview || formData.referenceImageId) && (
+        <button type="button" className="text-sm font-semibold text-primary-700" onClick={() => {
+          setImagePreview(undefined);
+          setImageError("");
+          setFormData(prev => ({ ...prev, referenceImageId: undefined, referenceImage: undefined }));
+        }}>Continue without a photo</button>
+      )}
+      <div className="flex gap-4">
+        <label className="w-16 h-16 rounded-lg border-2 border-dashed border-gray-300 focus-within:ring-2 hover:border-primary-400 cursor-pointer overflow-hidden bg-white flex-shrink-0 flex items-center justify-center transition-colors">
+          {imagePreview ? (
+            <img src={imagePreview} alt="Preview" className="w-full h-full object-cover" />
+          ) : (
+            <span className="text-xl text-gray-400">📸</span>
+          )}
+          <input type="file" aria-label="Character reference photo, up to 2 MB" accept="image/jpeg,image/png,image/webp" onChange={handleImageChange} className="sr-only" />
         </label>
-        <textarea
-          placeholder="Describe personality, appearance, and traits... (e.g., brave, curious, loves adventures)"
-          value={formData.description || ""}
-          onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-          rows={3}
-          className="w-full px-4 py-3 rounded-xl border-2 border-gray-200 text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-primary-500 transition-all"
-        />
+
+        <div className="flex-1 space-y-3">
+          <input
+            type="text"
+            placeholder="Character name"
+            value={formData.name || ""}
+            onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+            className="w-full h-9 px-3 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500"
+            required
+          />
+
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setFormData({ ...formData, role: "main" as CharacterRole })}
+              className={cn(
+                "flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm font-medium transition-colors",
+                formData.role === "main"
+                  ? "border-primary-500 bg-primary-50 text-primary-700"
+                  : "border-gray-200 text-gray-600"
+              )}
+            >
+              ⭐ Main
+            </button>
+            <button
+              type="button"
+              onClick={() => setFormData({ ...formData, role: "supporting" as CharacterRole })}
+              className={cn(
+                "flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-sm font-medium transition-colors",
+                formData.role === "supporting"
+                  ? "border-primary-500 bg-primary-50 text-primary-700"
+                  : "border-gray-200 text-gray-600"
+              )}
+            >
+              👥 Supporting
+            </button>
+          </div>
+        </div>
       </div>
 
-      {/* Actions */}
-      <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
-        <Button type="button" variant="ghost" onClick={onCancel}>
-          Cancel
-        </Button>
-        <Button type="submit" variant="primary" disabled={!formData.name}>
-          {character ? "Save Changes" : "Add Character"}
+      <textarea
+        placeholder="Description (personality, appearance...)"
+        value={formData.description || ""}
+        onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+        rows={2}
+        className="w-full px-3 py-2 rounded-lg border border-gray-300 text-sm focus:outline-none focus:ring-2 focus:ring-primary-500/20 focus:border-primary-500 resize-none"
+      />
+
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
+        <Button type="submit" size="sm" disabled={!formData.name?.trim() || !!imageError}>
+          {character ? "Save" : "Add"}
         </Button>
       </div>
     </form>
@@ -276,119 +219,92 @@ export function CharactersStep() {
     const character: Character = {
       id: crypto.randomUUID(),
       name: template.name,
-      role: template.role,
+      role: data.characters.length ? "supporting" : "main",
       description: template.description,
+      referenceImageId: template.referenceImageId,
     };
     handleAddCharacter(character);
   };
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
-      <p className="text-gray-600 text-center text-lg">
-        Who will star in your story? Add up to {MAX_CHARACTERS} characters.
+    <div className="max-w-xl mx-auto space-y-4">
+      <p className="text-gray-500 text-center text-sm">
+        Add up to {MAX_CHARACTERS} characters for your story.
       </p>
 
-      {/* Progress indicator */}
-      <div className="flex items-center justify-center gap-2">
+      {/* Progress */}
+      <div className="flex items-center justify-center gap-1.5">
         {Array.from({ length: MAX_CHARACTERS }).map((_, i) => (
           <div
             key={i}
             className={cn(
-              "w-10 h-10 rounded-xl flex items-center justify-center transition-all",
+              "w-8 h-8 rounded-lg flex items-center justify-center text-sm font-medium",
               i < data.characters.length
-                ? "bg-gradient-to-br from-primary-500 to-accent-500 text-white shadow-md"
+                ? "bg-primary-600 text-white"
                 : "bg-gray-100 text-gray-400"
             )}
           >
-            {i < data.characters.length ? (
-              <span className="text-lg">⭐</span>
-            ) : (
-              <span className="text-lg">👤</span>
-            )}
+            {i < data.characters.length ? "⭐" : i + 1}
           </div>
         ))}
       </div>
 
       {/* Tabs */}
-      <div className="flex gap-2 p-1 bg-gray-100 rounded-xl">
+      <div className="flex gap-1 p-0.5 bg-gray-100 rounded-lg">
         <button
           onClick={() => setShowLibrary(true)}
           className={cn(
-            "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-medium transition-all",
-            showLibrary
-              ? "bg-white text-gray-900 shadow-sm"
-              : "text-gray-600 hover:text-gray-900"
+            "flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
+            showLibrary ? "bg-white text-gray-900 shadow-sm" : "text-gray-600"
           )}
         >
-          <span>📚</span>
-          My Characters ({templates.length})
+          📚 Library ({templates.length})
         </button>
         <button
           onClick={() => setShowLibrary(false)}
           className={cn(
-            "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg font-medium transition-all",
-            !showLibrary
-              ? "bg-white text-gray-900 shadow-sm"
-              : "text-gray-600 hover:text-gray-900"
+            "flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-colors",
+            !showLibrary ? "bg-white text-gray-900 shadow-sm" : "text-gray-600"
           )}
         >
-          <span>✨</span>
-          Create New
+          ✨ Create
         </button>
       </div>
 
       {/* Library Tab */}
       {showLibrary && (
-        <div className="space-y-4">
+        <div className="space-y-2">
           {templates.length === 0 ? (
-            <div className="text-center py-12 bg-gradient-to-br from-gray-50 to-white rounded-2xl border border-gray-100">
-              <div className="w-20 h-20 mx-auto bg-gradient-to-br from-primary-100 to-accent-100 rounded-2xl flex items-center justify-center mb-4">
-                <span className="text-4xl">👥</span>
-              </div>
-              <p className="text-gray-600 mb-4">
-                No characters in your library yet
-              </p>
+            <div className="text-center py-8 bg-gray-50 rounded-lg border border-gray-200">
+              <span className="text-3xl block mb-2">👥</span>
+              <p className="text-sm text-gray-500 mb-3">No saved characters</p>
               <Link href="/characters">
-                <Button variant="outline">
-                  <span className="mr-2">✨</span>
-                  Create Characters
-                </Button>
+                <Button variant="outline" size="sm">Create Characters</Button>
               </Link>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {templates
                 .filter((t) => !data.characters.some((c) => c.name === t.name))
                 .map((template) => (
                   <button
                     key={template._id}
-                    onClick={() => {
-                      if (canAddMore) {
-                        handleAddFromTemplate(template);
-                      }
-                    }}
+                    onClick={() => canAddMore && handleAddFromTemplate(template)}
                     disabled={!canAddMore}
                     className={cn(
-                      "flex items-center gap-3 p-4 rounded-2xl border-2 transition-all text-left group",
+                      "flex items-center gap-2 p-3 rounded-lg border text-left transition-colors",
                       canAddMore
-                        ? "border-gray-200 hover:border-primary-400 hover:bg-primary-50 cursor-pointer"
+                        ? "border-gray-200 hover:border-primary-300 hover:bg-primary-50"
                         : "border-gray-100 opacity-50 cursor-not-allowed"
                     )}
                   >
-                    <div className="w-14 h-14 rounded-xl bg-gradient-to-br from-primary-100 to-accent-100 flex-shrink-0 overflow-hidden flex items-center justify-center">
-                      <span className="text-2xl">👤</span>
+                    <div className="w-10 h-10 rounded-lg bg-primary-100 flex items-center justify-center flex-shrink-0">
+                      <span className="text-lg">👤</span>
                     </div>
                     <div className="flex-1 min-w-0">
-                      <p className="font-semibold text-gray-900 truncate">
-                        {template.name}
-                      </p>
-                      <p className="text-xs text-gray-500">
-                        {template.role === "main" ? "⭐ Main" : "Supporting"}
-                      </p>
+                      <p className="font-medium text-sm text-gray-900 truncate">{template.name}</p>
                     </div>
-                    <div className="w-8 h-8 rounded-lg bg-primary-100 flex items-center justify-center text-primary-600 group-hover:bg-primary-500 group-hover:text-white transition-colors">
-                      <span className="text-lg">+</span>
-                    </div>
+                    <span className="w-6 h-6 rounded bg-gray-100 flex items-center justify-center text-primary-600 text-lg">+</span>
                   </button>
                 ))}
             </div>
@@ -396,63 +312,52 @@ export function CharactersStep() {
         </div>
       )}
 
-      {/* Custom Characters Tab */}
+      {/* Create Tab */}
       {!showLibrary && (
-        <div className="space-y-4">
-          {/* Selected Characters */}
-          <div className="space-y-3">
-            {data.characters.map((character) =>
-              editingId === character.id ? (
-                <CharacterForm
-                  key={character.id}
-                  character={character}
-                  onSave={handleUpdateCharacter}
-                  onCancel={() => setEditingId(null)}
-                />
-              ) : (
-                <CharacterCard
-                  key={character.id}
-                  character={character}
-                  onEdit={() => setEditingId(character.id)}
-                  onDelete={() => handleDeleteCharacter(character.id)}
-                />
-              )
-            )}
-
-            {/* Add New Form */}
-            {isAddingNew ? (
+        <div className="space-y-2">
+          {data.characters.map((character) =>
+            editingId === character.id ? (
               <CharacterForm
-                onSave={handleAddCharacter}
-                onCancel={() => setIsAddingNew(false)}
+                key={character.id}
+                character={character}
+                onSave={handleUpdateCharacter}
+                onCancel={() => setEditingId(null)}
               />
             ) : (
-              canAddMore && (
-                <button
-                  onClick={() => setIsAddingNew(true)}
-                  className="w-full p-6 border-2 border-dashed border-gray-300 rounded-2xl text-gray-500 hover:border-primary-400 hover:text-primary-600 hover:bg-primary-50 transition-all flex flex-col items-center justify-center gap-2 group"
-                >
-                  <div className="w-12 h-12 rounded-xl bg-gray-100 group-hover:bg-primary-100 flex items-center justify-center transition-colors">
-                    <span className="text-2xl">➕</span>
-                  </div>
-                  <span className="font-medium">Add Custom Character</span>
-                </button>
-              )
-            )}
-          </div>
+              <CharacterCard
+                key={character.id}
+                character={character}
+                onEdit={() => setEditingId(character.id)}
+                onDelete={() => handleDeleteCharacter(character.id)}
+              />
+            )
+          )}
+
+          {isAddingNew ? (
+            <CharacterForm onSave={handleAddCharacter} onCancel={() => setIsAddingNew(false)} />
+          ) : (
+            canAddMore && (
+              <button
+                onClick={() => setIsAddingNew(true)}
+                className="w-full p-4 border-2 border-dashed border-gray-200 rounded-lg text-gray-500 hover:border-primary-300 hover:text-primary-600 hover:bg-primary-50 transition-colors flex items-center justify-center gap-2"
+              >
+                <span className="text-lg">➕</span>
+                <span className="font-medium text-sm">Add Character</span>
+              </button>
+            )
+          )}
         </div>
       )}
 
-      {/* Character count */}
-      <p className="text-sm text-center text-gray-500">
-        <span className="font-semibold text-primary-600">{data.characters.length}</span> of {MAX_CHARACTERS} characters added
+      {/* Count */}
+      <p className="text-xs text-center text-gray-400">
+        {data.characters.length} of {MAX_CHARACTERS} characters
       </p>
 
       {data.characters.length === 0 && (
-        <div className="flex items-start gap-3 p-4 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200">
-          <span className="text-xl">👋</span>
-          <p className="text-sm text-amber-700">
-            Please add at least one character to continue — every story needs a hero!
-          </p>
+        <div className="notice notice-warning">
+          <span>👋</span>
+          <span>Add at least one character to continue</span>
         </div>
       )}
     </div>

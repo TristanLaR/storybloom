@@ -8,15 +8,17 @@ export function WizardNavigation() {
     useWizard();
 
   return (
-    <div className="flex justify-between pt-6 border-t">
+    <div className="flex justify-between items-center pt-6 border-t border-gray-100">
+      {/* Back Button */}
       <Button
         variant="outline"
         onClick={prevStep}
         disabled={!canGoPrev}
         className={isFirstStep ? "invisible" : ""}
+        size="lg"
       >
         <svg
-          className="w-4 h-4 mr-2"
+          className="w-5 h-5 mr-2"
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -31,28 +33,24 @@ export function WizardNavigation() {
         Back
       </Button>
 
-      {isLastStep ? (
-        <Button onClick={() => console.log("Submit wizard")}>
-          Create Book
+      {/* Progress indicator in the middle */}
+      <div className="hidden sm:flex items-center gap-2 text-sm text-gray-500">
+        <span className="animate-pulse">✨</span>
+        <span>Creating something magical</span>
+        <span className="animate-pulse">✨</span>
+      </div>
+
+      {/* Next/Submit Button */}
+      {!isLastStep && (
+        <Button
+          variant="primary"
+          onClick={nextStep}
+          disabled={!canGoNext}
+          size="lg"
+        >
+          Continue
           <svg
-            className="w-4 h-4 ml-2"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M5 13l4 4L19 7"
-            />
-          </svg>
-        </Button>
-      ) : (
-        <Button onClick={nextStep} disabled={!canGoNext}>
-          Next
-          <svg
-            className="w-4 h-4 ml-2"
+            className="w-5 h-5 ml-2"
             fill="none"
             viewBox="0 0 24 24"
             stroke="currentColor"

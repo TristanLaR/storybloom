@@ -43,6 +43,7 @@ export interface CharacterInput {
   name: string;
   role: "main" | "supporting";
   description: string;
+  illustrationNotes?: string;
   relationship?: string;
   referenceImageId?: Id<"_storage">;
 }
@@ -83,22 +84,11 @@ export const ART_STYLES = [
 export type ArtStyle = (typeof ART_STYLES)[number];
 
 // Moods
-export const MOODS = [
-  "lighthearted",
-  "gentle",
-  "exciting",
-  "educational",
-] as const;
+export const MOODS = ["lighthearted", "gentle", "exciting", "educational"] as const;
 export type Mood = (typeof MOODS)[number];
 
 // Book statuses
-export const BOOK_STATUSES = [
-  "setup",
-  "generating",
-  "draft",
-  "finalized",
-  "ordered",
-] as const;
+export const BOOK_STATUSES = ["setup", "generating", "draft", "finalized", "ordered"] as const;
 export type BookStatus = (typeof BOOK_STATUSES)[number];
 
 // Order statuses
@@ -125,6 +115,7 @@ export interface CharacterRecord {
   description: string;
   relationship?: string;
   referenceImageId?: Id<"_storage">;
+  illustrationNotes?: string;
   aiStylePrompt?: string;
   order: number;
   createdAt: number;
@@ -164,7 +155,7 @@ export interface PageRecord {
   _creationTime: number;
   bookId: Id<"books">;
   pageNumber: number;
-  pageType: "title" | "story" | "back_cover";
+  pageType: "title" | "story" | "back_cover" | "dedication";
   textContent: string;
   textPosition: "top" | "middle" | "bottom";
   imageId?: Id<"_storage">;

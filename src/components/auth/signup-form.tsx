@@ -1,159 +1,108 @@
 "use client";
-
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuthActions } from "@convex-dev/auth/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Icon } from "@/components/wizard/planner/icons";
 import { SocialButtons, Divider } from "./social-buttons";
+import { accountError } from "./account-error";
+import a from "./account.module.css";
 
 export function SignupForm() {
   const router = useRouter();
-  const { signIn } = useAuthActions();
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [formData, setFormData] = useState({
-    name: "",
-    email: "",
-    password: "",
-    confirmPassword: "",
-  });
+  const signIn = useAuthActions()?.signIn;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
-
-  const validateForm = () => {
-    const newErrors: Record<string, string> = {};
-
-    if (!formData.name.trim()) {
-      newErrors.name = "Name is required";
+  if (!signIn)
+    return (
+      <p className="notice notice-warning">
+        Sign-up is unavailable right now. You can still start a book for free.
+      </p>
+    );
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const name = String(form.get("name")).trim(),
+      email = String(form.get("email")).trim(),
+      password = String(form.get("password"));
+    const issues: Record<string, string> = {};
+    if (!name) issues.name = "Enter your name.";
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) issues.email = "Enter a valid email address.";
+    if (password.length < 8) issues.password = "Use at least 8 characters.";
+    if (password !== form.get("confirm")) issues.confirm = "The passwords don’t match.";
+    setError("");
+    setErrors(issues);
+    if (Object.keys(issues).length) {
+      const field = event.currentTarget.elements.namedItem(Object.keys(issues)[0]);
+      if (field instanceof HTMLInputElement) field.focus();
+      return;
     }
-
-    if (!formData.email.trim()) {
-      newErrors.email = "Email is required";
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
-      newErrors.email = "Please enter a valid email";
-    }
-
-    if (!formData.password) {
-      newErrors.password = "Password is required";
-    } else if (formData.password.length < 8) {
-      newErrors.password = "Password must be at least 8 characters";
-    }
-
-    if (formData.password !== formData.confirmPassword) {
-      newErrors.confirmPassword = "Passwords do not match";
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-
-    if (!validateForm()) return;
-
-    setIsLoading(true);
-    setError(null);
-
+    setBusy(true);
     try {
-      await signIn("password", {
-        email: formData.email,
-        password: formData.password,
-        name: formData.name,
-        flow: "signUp",
-      });
+      await signIn("password", { name, email, password, flow: "signUp" });
       router.push("/dashboard");
-    } catch (_err) {
-      setError("Failed to create account. This email may already be registered.");
+    } catch (error) {
+      setError(
+        accountError(error, "We couldn’t create your account. If you already have one, try signing in."),
+      );
     } finally {
-      setIsLoading(false);
+      setBusy(false);
     }
-  };
-
+  }
   return (
-    <div className="bg-white rounded-2xl shadow-card border p-8">
+    <>
       <SocialButtons />
       <Divider />
-
-      <form onSubmit={handleSubmit} className="space-y-4">
-        {error && (
-          <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-red-600 text-sm">
-            {error}
-          </div>
-        )}
-
+      <form method="post" onSubmit={submit}>
         <Input
-          label="Full Name"
-          type="text"
-          placeholder="John Doe"
-          value={formData.name}
-          onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-          error={errors.name}
+          name="name"
+          label="Your name"
           autoComplete="name"
+          required
+          placeholder="Full name"
+          error={errors.name}
         />
-
         <Input
+          name="email"
           label="Email"
           type="email"
-          placeholder="you@example.com"
-          value={formData.email}
-          onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-          error={errors.email}
           autoComplete="email"
+          required
+          placeholder="you@example.com"
+          error={errors.email}
         />
-
         <Input
+          name="password"
           label="Password"
           type="password"
-          placeholder="Create a password"
-          value={formData.password}
-          onChange={(e) =>
-            setFormData({ ...formData, password: e.target.value })
-          }
+          required
+          showPasswordToggle
+          autoComplete="new-password"
+          placeholder="At least 8 characters"
           error={errors.password}
-          showPasswordToggle
-          autoComplete="new-password"
         />
-
         <Input
-          label="Confirm Password"
+          name="confirm"
+          label="Confirm password"
           type="password"
-          placeholder="Confirm your password"
-          value={formData.confirmPassword}
-          onChange={(e) =>
-            setFormData({ ...formData, confirmPassword: e.target.value })
-          }
-          error={errors.confirmPassword}
+          required
           showPasswordToggle
           autoComplete="new-password"
+          placeholder="Enter your password again"
+          error={errors.confirm}
         />
-
-        <p className="text-xs text-gray-500">
-          By signing up, you agree to our{" "}
-          <Link href="/terms" className="text-primary-600 hover:underline">
-            Terms of Service
-          </Link>{" "}
-          and{" "}
-          <Link href="/privacy" className="text-primary-600 hover:underline">
-            Privacy Policy
-          </Link>
+        {error && <p role="alert">{error}</p>}
+        <p className={a.terms}>
+          By signing up, you agree to our <Link href="/terms">Terms of Service</Link> and{" "}
+          <Link href="/privacy">Privacy Policy</Link>.
         </p>
-
-        <Button type="submit" className="w-full" size="lg" isLoading={isLoading}>
-          Create Account
+        <Button type="submit" size="lg" isLoading={busy}>
+          Create account <Icon name="next" />
         </Button>
       </form>
-
-      <p className="mt-6 text-center text-sm text-gray-600">
-        Already have an account?{" "}
-        <Link
-          href="/login"
-          className="text-primary-600 hover:text-primary-700 font-medium"
-        >
-          Sign in
-        </Link>
-      </p>
-    </div>
+    </>
   );
 }

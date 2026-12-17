@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 88" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="paint" x2=".08" y2="1">
+      <stop stop-color="#f32728"/>
+      <stop offset=".27" stop-color="#df1821"/>
+      <stop offset=".68" stop-color="#d8151e"/>
+      <stop offset="1" stop-color="#f32729"/>
+    </linearGradient>
+    <filter id="bristles" x="-5%" y="-10%" width="110%" height="120%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".014 .46" numOctaves="3" seed="27" result="fiber"/>
+      <feDisplacementMap in="SourceGraphic" in2="fiber" scale="5" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+  <g filter="url(#bristles)">
+    <!-- A dense, unbroken swath behind the label, with dry bristles at the ends. -->
+    <path fill="url(#paint)" d="M15 32l16-6-16 1 31-9-23 3c28-16 72-12 112-13 70-2 137 2 189-2l-21 4 39 3-14 2 19 3-9 1 15 5-17-1 15 6-7 1 12 5-9 1 8 4-5 3 5 3-9 3 5 2-17 6 13 1-21 7 9 1-28 5 16 2c-63 11-146 1-194 3-45 0-70 2-104 3l17-4-23-2 12-2-18-3 6-2-12-3 10-4-13-3 7-3-5-5 8-3-11-2 15-6-8-2Z"/>
+    <g fill="#e71b22">
+      <path d="M18 18C50 1 94 7 150 5c69-2 117 2 175-2C248 13 83 0 18 18ZM13 24Q48 10 98 12L9 26Zm0 6 54-10L7 33ZM2 42l41-10L5 39zm8 20 43 9-40-6zM20 74q55 4 123-2L31 78ZM39 83c100-17 188 6 283-7-73 14-198-4-283 7Z"/>
+      <path d="M204 8 319 1l-3 3zm44 0 78-4-14 3zm18 2 70 1 3 2zm44 4 32 2 11 4zm15 5 31 5-5 1zm7 7 24 4-9 2zm7 7 19 4-9-1zm-2 17 19-3-9 4zm-19 15 34-10-6 4zm-25 7 48-6-12 5zm-36 8 67-6-13 4zM42 81l82-3-71 5zm144-3q65 7 132 5-64 5-132-5Z"/>
+    </g>
+    <g fill="none" stroke="#ff6842" stroke-width="1.4" opacity=".34">
+      <path d="M21 30q36-15 122-13M13 48q25-11 62-10m-63 18q47 11 111 6m-90 9q64-10 184-1M197 12l105 2 42 7M175 75q110-6 156-12M260 56l78-3"/>
+    </g>
+    <path fill="#ab1012" opacity=".17" d="M18 35c54-23 182-7 282-18-112 4-234-13-282 18Zm6 29c117-10 208 11 323-13-60 22-274 4-323 13Z"/>
+  </g>
+</svg>

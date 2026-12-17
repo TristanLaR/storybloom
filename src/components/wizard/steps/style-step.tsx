@@ -8,7 +8,8 @@ interface StyleOption {
   value: ArtStyle;
   label: string;
   description: string;
-  colors: string[];
+  emoji: string;
+  colors: string;
 }
 
 const STYLE_OPTIONS: StyleOption[] = [
@@ -16,37 +17,43 @@ const STYLE_OPTIONS: StyleOption[] = [
     value: "watercolor",
     label: "Watercolor",
     description: "Soft, dreamy illustrations with gentle color washes",
-    colors: ["#E8D5E0", "#C9E4DE", "#F7D9C4"],
+    emoji: "🎨",
+    colors: "from-blue-100 via-purple-100 to-pink-100",
   },
   {
     value: "cartoon",
     label: "Digital Cartoon",
     description: "Bright, clean lines with vibrant modern style",
-    colors: ["#FF6B6B", "#4ECDC4", "#FFE66D"],
+    emoji: "✨",
+    colors: "from-yellow-100 via-orange-100 to-red-100",
   },
   {
     value: "classic",
     label: "Storybook Classic",
     description: "Timeless illustration style like vintage picture books",
-    colors: ["#D4A574", "#8B7355", "#F5E6D3"],
+    emoji: "📚",
+    colors: "from-amber-100 via-orange-100 to-yellow-100",
   },
   {
     value: "whimsical",
     label: "Whimsical Fantasy",
     description: "Magical and enchanting with fantastical elements",
-    colors: ["#9B5DE5", "#F15BB5", "#00BBF9"],
+    emoji: "🦄",
+    colors: "from-purple-100 via-pink-100 to-rose-100",
   },
   {
     value: "pastel",
     label: "Soft Pastel",
     description: "Gentle, muted colors with a calming aesthetic",
-    colors: ["#FFB5E8", "#B5E8FF", "#E8FFB5"],
+    emoji: "🌸",
+    colors: "from-pink-100 via-rose-100 to-purple-100",
   },
   {
     value: "bold",
     label: "Bold & Colorful",
     description: "High contrast with striking, eye-catching colors",
-    colors: ["#FF0000", "#00FF00", "#0066FF"],
+    emoji: "🌈",
+    colors: "from-green-100 via-blue-100 to-purple-100",
   },
 ];
 
@@ -64,51 +71,68 @@ function StyleCard({
       type="button"
       onClick={onSelect}
       className={cn(
-        "relative flex flex-col items-start p-4 rounded-xl border-2 transition-all text-left w-full",
+        "relative flex flex-col items-center overflow-hidden rounded-2xl border-2 transition-all duration-300 text-left w-full group",
         isSelected
-          ? "border-primary-500 bg-primary-50 ring-2 ring-primary-200"
-          : "border-gray-200 hover:border-gray-300 bg-white"
+          ? "border-primary-500 shadow-lg scale-[1.02]"
+          : "border-gray-200 hover:border-gray-300 hover:shadow-md"
       )}
     >
       {/* Color Preview */}
-      <div className="w-full h-20 rounded-lg overflow-hidden flex mb-3">
-        {style.colors.map((color, index) => (
-          <div
-            key={index}
-            className="flex-1 h-full"
-            style={{ backgroundColor: color }}
-          />
-        ))}
+      <div className={cn(
+        "w-full h-32 relative overflow-hidden bg-gradient-to-br",
+        style.colors
+      )}>
+        {/* Decorative elements */}
+        <div className="absolute inset-0 flex items-center justify-center">
+          <span className="text-6xl opacity-80 group-hover:scale-110 transition-transform duration-300">
+            {style.emoji}
+          </span>
+        </div>
+
+        {/* Floating shapes for visual interest */}
+        <div className="absolute top-4 left-4 w-6 h-6 rounded-full bg-white/40" />
+        <div className="absolute bottom-4 right-4 w-8 h-8 rounded-lg bg-white/30" />
+        <div className="absolute top-1/2 right-8 w-4 h-4 rounded-full bg-white/50" />
+
+        {/* Selected indicator overlay */}
+        {isSelected && (
+          <div className="absolute inset-0 bg-primary-600/20 flex items-center justify-center">
+            <div className="absolute top-3 right-3 bg-primary-500 rounded-full p-1.5 shadow-lg">
+              <svg
+                className="w-5 h-5 text-white"
+                fill="none"
+                viewBox="0 0 24 24"
+                stroke="currentColor"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2.5}
+                  d="M5 13l4 4L19 7"
+                />
+              </svg>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Selected indicator */}
-      {isSelected && (
-        <div className="absolute top-2 right-2 w-6 h-6 bg-primary-500 rounded-full flex items-center justify-center">
-          <svg
-            className="w-4 h-4 text-white"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={2}
-              d="M5 13l4 4L19 7"
-            />
-          </svg>
-        </div>
-      )}
-
-      <span
-        className={cn(
-          "font-medium",
-          isSelected ? "text-primary-700" : "text-gray-900"
-        )}
-      >
-        {style.label}
-      </span>
-      <span className="text-sm text-gray-500 mt-1">{style.description}</span>
+      {/* Text Content */}
+      <div className={cn(
+        "w-full p-4 transition-colors",
+        isSelected ? "bg-primary-50" : "bg-white"
+      )}>
+        <span
+          className={cn(
+            "font-bold text-lg block",
+            isSelected ? "text-primary-700" : "text-gray-900"
+          )}
+        >
+          {style.label}
+        </span>
+        <span className="text-sm text-gray-600 mt-1 block leading-relaxed">
+          {style.description}
+        </span>
+      </div>
     </button>
   );
 }
@@ -117,13 +141,15 @@ export function StyleStep() {
   const { data, setData } = useWizard();
 
   return (
-    <div className="max-w-2xl mx-auto space-y-6">
-      <p className="text-gray-600 text-center">
-        Choose an art style for your illustrations. This will define the visual
-        look of your entire book.
-      </p>
+    <div className="max-w-4xl mx-auto space-y-6">
+      <div className="text-center">
+        <p className="text-gray-600 text-lg">
+          Select the visual style for your book&apos;s illustrations. Each style
+          will give your story a unique look and feel.
+        </p>
+      </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
         {STYLE_OPTIONS.map((style) => (
           <StyleCard
             key={style.value}
@@ -134,10 +160,32 @@ export function StyleStep() {
         ))}
       </div>
 
+      {/* Preview section */}
+      {data.artStyle && (
+        <div className="mt-8 p-6 rounded-2xl bg-gradient-to-br from-gray-50 to-white border border-gray-100">
+          <div className="flex items-center gap-3 mb-3">
+            <span className="text-2xl">
+              {STYLE_OPTIONS.find(s => s.value === data.artStyle)?.emoji}
+            </span>
+            <div>
+              <h4 className="font-bold text-gray-900">
+                {STYLE_OPTIONS.find(s => s.value === data.artStyle)?.label} selected
+              </h4>
+              <p className="text-sm text-gray-500">
+                Your illustrations will have this beautiful style
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       {!data.artStyle && (
-        <p className="text-sm text-amber-600 bg-amber-50 p-3 rounded-lg">
-          Please select an art style to continue
-        </p>
+        <div className="flex items-start gap-3 p-4 rounded-2xl bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200">
+          <span className="text-xl">🎨</span>
+          <p className="text-sm text-amber-700">
+            Please select an art style to continue
+          </p>
+        </div>
       )}
     </div>
   );

@@ -1,12 +1,16 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef, useEffect } from "react";
+import { bookCredit, isTextPage } from "../../../convex/lib/bookLayout";
+import { Artwork, type Layer } from "./Artwork";
 import { cn } from "@/lib/utils";
 
 interface DraggableThumbnailProps {
   pageId: string;
+  words?: string;
   pageNumber: number;
   imageUrl: string | null;
+  layers?: Layer[];
   isSelected: boolean;
   isDragDisabled?: boolean;
   onSelect: () => void;
@@ -19,8 +23,10 @@ interface DraggableThumbnailProps {
 
 export function DraggableThumbnail({
   pageId,
+  words,
   pageNumber,
   imageUrl,
+  layers,
   isSelected,
   isDragDisabled = false,
   onSelect,
@@ -34,7 +40,10 @@ export function DraggableThumbnail({
   const isDraggedOver = dragOverId === pageId && draggingId !== pageId;
 
   return (
-    <div
+    <button
+      type="button"
+      aria-label={"Page " + pageNumber}
+      aria-current={isSelected ? "page" : undefined}
       draggable={!isDragDisabled}
       onDragStart={(e) => {
         e.dataTransfer.effectAllowed = "move";
@@ -54,7 +63,7 @@ export function DraggableThumbnail({
           : "border-gray-200 hover:border-gray-300",
         isDragging && "opacity-50 scale-95",
         isDraggedOver && "border-primary-400 border-dashed bg-primary-50",
-        isDragDisabled && "cursor-pointer"
+        isDragDisabled && "cursor-pointer",
       )}
     >
       {/* Drop indicator */}
@@ -65,18 +74,17 @@ export function DraggableThumbnail({
       )}
 
       <div className="absolute inset-0 bg-gray-100 flex items-center justify-center">
-        {imageUrl ? (
-          <img
-            src={imageUrl}
-            alt={`Page ${pageNumber}`}
-            className="w-full h-full object-cover"
-            draggable={false}
-          />
+        {words !== undefined ? (
+          <span className="flex h-full w-full items-center justify-center bg-[#fffbef] px-2 pb-4 text-center font-display text-[6px] text-ink">
+            <span className="line-clamp-4 break-words">{words}</span>
+          </span>
+        ) : imageUrl ? (
+          <Artwork imageUrl={imageUrl} layers={layers} pageNumber={pageNumber} />
         ) : (
           <div className="text-gray-400 text-xs">No image</div>
         )}
       </div>
-      <div className="absolute bottom-0 left-0 right-0 bg-black/50 text-white text-xs py-1 px-2 flex items-center justify-between">
+      <div className="absolute bottom-0 left-0 right-0 bg-[#122b49ba] text-white text-xs py-1 px-2 flex items-center justify-between">
         <span>{pageNumber}</span>
         {!isDragDisabled && (
           <svg
@@ -94,16 +102,20 @@ export function DraggableThumbnail({
           </svg>
         )}
       </div>
-    </div>
+    </button>
   );
 }
 
 interface PageThumbnailGridProps {
+  coverUrl?: string | null;
+  pictureAndText?: boolean;
   pages: Array<{
     _id: string;
+    textContent: string;
     pageNumber: number;
     imageUrl: string | null;
-    pageType: "title" | "story" | "back_cover";
+    layers?: Layer[];
+    pageType: "title" | "story" | "back_cover" | "dedication";
   }>;
   selectedPageIndex: number;
   onSelectPage: (index: number) => void;
@@ -111,11 +123,24 @@ interface PageThumbnailGridProps {
 }
 
 export function PageThumbnailGrid({
+  coverUrl,
   pages,
+  pictureAndText,
   selectedPageIndex,
   onSelectPage,
   onReorder,
 }: PageThumbnailGridProps) {
+  const strip = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const rail = strip.current;
+    const selected = rail?.children[selectedPageIndex];
+    if (!rail || !selected) return;
+    const { left, right } = selected.getBoundingClientRect();
+    const bounds = rail.getBoundingClientRect();
+    if (left < bounds.left || right > bounds.right) {
+      rail.scrollLeft += (left + right - bounds.left - bounds.right) / 2;
+    }
+  }, [selectedPageIndex]);
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
 
@@ -144,18 +169,28 @@ export function PageThumbnailGrid({
   };
 
   return (
-    <div className="space-y-2">
+    <div
+      ref={strip}
+      className="flex overflow-x-auto gap-3 p-1 pb-2 [&>button]:shrink-0 [&>button]:w-16 md:[&>button]:w-20"
+    >
       {pages.map((page, index) => {
-        // Title page and back cover cannot be reordered
-        const isDragDisabled =
-          page.pageType === "title" || page.pageType === "back_cover";
+        const isDragDisabled = page.pageType !== "story";
+        const front = pictureAndText && page.pageType === "title";
 
         return (
           <DraggableThumbnail
             key={page._id}
             pageId={page._id}
             pageNumber={page.pageNumber}
-            imageUrl={page.imageUrl}
+            words={
+              !front && isTextPage(page, pictureAndText)
+                ? page.pageType === "dedication" && !page.textContent.trim()
+                  ? bookCredit
+                  : page.textContent
+                : undefined
+            }
+            imageUrl={front ? (coverUrl ?? null) : page.imageUrl}
+            layers={page.layers}
             isSelected={index === selectedPageIndex}
             isDragDisabled={isDragDisabled}
             onSelect={() => onSelectPage(index)}

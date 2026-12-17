@@ -12,9 +12,9 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 // Initialize Stripe
-const stripePromise = loadStripe(
-  process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || ""
-);
+const stripePromise = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY
+  ? loadStripe(process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY)
+  : null;
 
 interface PaymentFormProps {
   clientSecret: string;
@@ -38,13 +38,13 @@ export function PaymentForm({
     appearance: {
       theme: "stripe",
       variables: {
-        colorPrimary: "#7c3aed",
+        colorPrimary: "#197767",
         colorBackground: "#ffffff",
-        colorText: "#1f2937",
-        colorDanger: "#ef4444",
+        colorText: "#172e49",
+        colorDanger: "#b42e1c",
         fontFamily: "system-ui, sans-serif",
         spacingUnit: "4px",
-        borderRadius: "8px",
+        borderRadius: "13px",
       },
     },
   };
@@ -118,7 +118,7 @@ function CheckoutForm({
         return;
       }
 
-      if (paymentIntent?.status === "succeeded") {
+      if (paymentIntent?.status === "succeeded" || paymentIntent?.status === "processing") {
         setSucceeded(true);
         onSuccess();
       }
@@ -152,11 +152,11 @@ function CheckoutForm({
             />
           </svg>
         </div>
-        <h3 className="text-xl font-semibold text-gray-900 mb-2">
-          Payment Successful!
+        <h3 className="text-xl font-semibold text-ink mb-2">
+          Payment submitted
         </h3>
-        <p className="text-gray-600">
-          Your payment of {formattedAmount} has been processed.
+        <p className="text-body">
+          Waiting for confirmation of your {formattedAmount} payment.
         </p>
       </div>
     );
@@ -165,10 +165,10 @@ function CheckoutForm({
   return (
     <form onSubmit={handleSubmit} className="space-y-6">
       {/* Order Summary */}
-      <div className="bg-gray-50 rounded-lg p-4">
+      <div className="bg-paper rounded-lg p-4">
         <div className="flex justify-between items-center">
-          <span className="text-gray-600">{description}</span>
-          <span className="font-semibold text-gray-900">{formattedAmount}</span>
+          <span className="text-body">{description}</span>
+          <span className="font-semibold text-ink">{formattedAmount}</span>
         </div>
       </div>
 

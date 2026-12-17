@@ -1,0 +1,110 @@
+.guides {
+  max-width: 62rem;
+  margin: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(1rem, 3vw, 2rem);
+}
+.guides article {
+  padding: 1rem 1rem 1.6rem;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.guides h2 {
+  font-size: clamp(1.45rem, 2.4vw, 1.85rem);
+  margin: 1rem 0.65rem 0.55rem;
+}
+.guides p,
+.faq p {
+  line-height: 1.6;
+  color: var(--color-body);
+}
+.guides p {
+  margin: 0 0.65rem 1rem;
+}
+.guides a {
+  margin: auto 0.65rem 0;
+}
+.demo {
+  display: block;
+  position: relative;
+  width: 100%;
+  padding: 0.5rem 0.5rem 1rem;
+  border-radius: 1rem;
+  background: #e4f4fa;
+}
+.guides article:nth-child(2) .demo {
+  background: #ffedc4;
+}
+.demo > img {
+  width: 100%;
+  border-radius: 0.7rem;
+}
+.demo .play {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0.85rem auto 0;
+  width: max-content;
+  padding: 0.48rem 1rem;
+  color: white;
+  background: var(--color-ink);
+  border-radius: 2rem;
+  font-size: 0.95rem;
+  font-weight: 850;
+}
+.demo:hover .play {
+  background: #146858;
+}
+.faq {
+  margin: clamp(2.8rem, 6vw, 4.25rem) auto 0;
+  max-width: 48rem;
+}
+.faq h2 {
+  text-align: center;
+  margin-bottom: 1.5rem;
+}
+.faq details {
+  border-bottom: 1px solid #d6cdb9;
+}
+.faq summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-weight: 830;
+  font-size: 1.14rem;
+  list-style: none;
+  cursor: pointer;
+  padding: 1.12rem 0;
+}
+.faq summary::-webkit-details-marker {
+  display: none;
+}
+.faq summary::after {
+  content: "+";
+  font-size: 1.55rem;
+  line-height: 1;
+  color: #dc3e24;
+}
+.faq details[open] summary::after {
+  content: "−";
+}
+.faq details p {
+  padding: 0 1rem 1.35rem 0;
+}
+.faq > p {
+  margin-top: 2rem;
+  text-align: center;
+}
+@media (max-width: 690px) {
+  .guides {
+    grid-template-columns: 100%;
+    max-width: 29rem;
+    gap: 1.6rem;
+  }
+  .guides article {
+    padding: 0.6rem 0.6rem 1.25rem;
+  }
+}

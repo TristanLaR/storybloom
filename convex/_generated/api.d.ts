@@ -9,9 +9,11 @@
  */
 
 import type * as ai_actions from "../ai/actions.js";
-import type * as ai_gemini from "../ai/gemini.js";
-import type * as ai_nanoBanana from "../ai/nanoBanana.js";
+import type * as ai_illustrations from "../ai/illustrations.js";
+import type * as ai_openai from "../ai/openai.js";
+import type * as ai_story from "../ai/story.js";
 import type * as auth from "../auth.js";
+import type * as drafts from "../drafts.js";
 import type * as books_actions from "../books/actions.js";
 import type * as books_internalMutations from "../books/internalMutations.js";
 import type * as books_internalQueries from "../books/internalQueries.js";
@@ -27,7 +29,11 @@ import type * as http from "../http.js";
 import type * as lib_authHelpers from "../lib/authHelpers.js";
 import type * as lib_config from "../lib/config.js";
 import type * as lib_errors from "../lib/errors.js";
+import type * as lib_placement from "../lib/placement.js";
+import type * as lib_pricing from "../lib/pricing.js";
 import type * as lib_rateLimit from "../lib/rateLimit.js";
+import type * as lib_renderAccess from "../lib/renderAccess.js";
+import type * as lib_renderQueue from "../lib/renderQueue.js";
 import type * as lib_validation from "../lib/validation.js";
 import type * as lulu_actions from "../lulu/actions.js";
 import type * as lulu_client from "../lulu/client.js";
@@ -53,9 +59,11 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   "ai/actions": typeof ai_actions;
-  "ai/gemini": typeof ai_gemini;
-  "ai/nanoBanana": typeof ai_nanoBanana;
+  "ai/illustrations": typeof ai_illustrations;
+  "ai/openai": typeof ai_openai;
+  "ai/story": typeof ai_story;
   auth: typeof auth;
+  drafts: typeof drafts;
   "books/actions": typeof books_actions;
   "books/internalMutations": typeof books_internalMutations;
   "books/internalQueries": typeof books_internalQueries;
@@ -71,7 +79,11 @@ declare const fullApi: ApiFromModules<{
   "lib/authHelpers": typeof lib_authHelpers;
   "lib/config": typeof lib_config;
   "lib/errors": typeof lib_errors;
+  "lib/placement": typeof lib_placement;
+  "lib/pricing": typeof lib_pricing;
   "lib/rateLimit": typeof lib_rateLimit;
+  "lib/renderAccess": typeof lib_renderAccess;
+  "lib/renderQueue": typeof lib_renderQueue;
   "lib/validation": typeof lib_validation;
   "lulu/actions": typeof lulu_actions;
   "lulu/client": typeof lulu_client;

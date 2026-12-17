@@ -2,15 +2,13 @@
 
 import { action, internalAction } from "../_generated/server";
 import { v } from "convex/values";
-import { internal } from "../_generated/api";
+import { api, internal } from "../_generated/api";
 import Stripe from "stripe";
 import type { OrderRecord } from "../types";
 
-// Payment amounts in cents
-const PAYMENT_AMOUNTS = {
-  generation: 499, // $4.99 for book generation
-  regeneration: 99, // $0.99 per image regeneration
-};
+import { PRICING } from "../lib/pricing";
+import type { ActionCtx } from "../_generated/server";
+import type { Id } from "../_generated/dataModel";
 
 // Initialize Stripe
 function getStripe(): Stripe {
@@ -21,34 +19,9 @@ function getStripe(): Stripe {
   return new Stripe(apiKey, { apiVersion: "2025-12-15.clover" });
 }
 
-// Generate a unique idempotency key
-function generateIdempotencyKey(
-  type: string,
-  userId: string,
-  resourceId: string,
-  timestamp?: number
-): string {
-  const ts = timestamp || Date.now();
-  return `${type}_${userId}_${resourceId}_${ts}`;
-}
-
-// Helper to get authenticated user from email
-async function getAuthenticatedUserFromEmail(
-  ctx: { runQuery: (ref: any, args: any) => Promise<any> },
-  email: string | undefined
-) {
-  if (!email) {
-    throw new Error("Authentication required");
-  }
-
-  const user = await ctx.runQuery(internal.users.queries.getUserByEmailInternal, {
-    email,
-  });
-
-  if (!user) {
-    throw new Error("User not found");
-  }
-
+async function currentUser(ctx: ActionCtx) {
+  const user = await ctx.runQuery(api.users.queries.currentUser, {});
+  if (!user) throw new Error("Authentication required");
   return user;
 }
 
@@ -58,12 +31,7 @@ export const createGenerationPaymentIntent = action({
     bookId: v.id("books"),
   },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      throw new Error("Authentication required");
-    }
-
-    const user = await getAuthenticatedUserFromEmail(ctx, identity.email);
+    const user = await currentUser(ctx);
     const stripe = getStripe();
 
     // Get book details and verify ownership
@@ -79,17 +47,25 @@ export const createGenerationPaymentIntent = action({
       throw new Error("You don't have permission to access this book");
     }
 
+    if (!process.env.OPENAI_API_KEY?.trim() || !process.env.STRIPE_WEBHOOK_SECRET) {
+      throw new Error("Book generation is not configured yet.");
+    }
+    const access = await ctx.runQuery(api.books.queries.illustrationStatus, { bookId: args.bookId });
+    if (!access || access.size) throw new Error("This book is already available.");
     // Create or get Stripe customer
     let customerId = user.stripeCustomerId;
 
     if (!customerId) {
-      const customer = await stripe.customers.create({
-        email: user.email || undefined,
-        name: user.name || undefined,
-        metadata: {
-          userId: user._id,
+      const customer = await stripe.customers.create(
+        {
+          email: user.email || undefined,
+          name: user.name || undefined,
+          metadata: {
+            userId: user._id,
+          },
         },
-      });
+        { idempotencyKey: `customer_${user._id}` },
+      );
       customerId = customer.id;
 
       // Update user with Stripe customer ID
@@ -100,12 +76,12 @@ export const createGenerationPaymentIntent = action({
     }
 
     // Generate idempotency key to prevent duplicate payments
-    const idempotencyKey = generateIdempotencyKey("generation", user._id, args.bookId);
+    const idempotencyKey = `generation_${user._id}_${args.bookId}_${PRICING.generation}`;
 
     // Create payment intent with idempotency key
     const paymentIntent = await stripe.paymentIntents.create(
       {
-        amount: PAYMENT_AMOUNTS.generation,
+        amount: PRICING.generation,
         currency: "usd",
         customer: customerId,
         metadata: {
@@ -113,11 +89,11 @@ export const createGenerationPaymentIntent = action({
           bookId: args.bookId,
           userId: user._id,
         },
-        description: `Book generation: ${book.title}`,
+        description: "StoryBloom digital book",
       },
       {
         idempotencyKey,
-      }
+      },
     );
 
     // Create payment record
@@ -125,7 +101,7 @@ export const createGenerationPaymentIntent = action({
       userId: user._id,
       bookId: args.bookId,
       type: "generation",
-      amount: PAYMENT_AMOUNTS.generation,
+      amount: PRICING.generation,
       stripePaymentIntentId: paymentIntent.id,
       status: "pending",
     });
@@ -133,7 +109,7 @@ export const createGenerationPaymentIntent = action({
     return {
       clientSecret: paymentIntent.client_secret,
       paymentIntentId: paymentIntent.id,
-      amount: PAYMENT_AMOUNTS.generation,
+      amount: PRICING.generation,
     };
   },
 });
@@ -146,15 +122,23 @@ export const createRegenerationPaymentIntent = action({
     count: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      throw new Error("Authentication required");
-    }
-
-    const user = await getAuthenticatedUserFromEmail(ctx, identity.email);
+    const user = await currentUser(ctx);
     const stripe = getStripe();
-    const count = args.count || 1;
-    const amount = PAYMENT_AMOUNTS.regeneration * count;
+    const count = args.count ?? 1;
+    if (!Number.isSafeInteger(count) || count < 1 || count > 100)
+      throw new Error("Invalid revision count.");
+    const access = await ctx.runQuery(api.books.queries.illustrationStatus, { bookId: args.bookId });
+    if (!process.env.OPENAI_API_KEY?.trim() || !process.env.STRIPE_WEBHOOK_SECRET)
+      throw new Error("Checkout is unavailable.");
+    const isTestCheckout = /^(sk|rk)_test_/.test(process.env.STRIPE_SECRET_KEY ?? "");
+    if (
+      access?.size !== (isTestCheckout ? "1K" : "high") ||
+      !access.ready ||
+      access.job?.status !== "completed" ||
+      access.remaining > 0
+    )
+      throw new Error("Use your included revisions first.");
+    const amount = PRICING.regeneration * count;
 
     // Verify book ownership
     const book = await ctx.runQuery(internal.books.internalQueries.getBookInternal, {
@@ -168,13 +152,16 @@ export const createRegenerationPaymentIntent = action({
     let customerId = user.stripeCustomerId;
 
     if (!customerId) {
-      const customer = await stripe.customers.create({
-        email: user.email || undefined,
-        name: user.name || undefined,
-        metadata: {
-          userId: user._id,
+      const customer = await stripe.customers.create(
+        {
+          email: user.email || undefined,
+          name: user.name || undefined,
+          metadata: {
+            userId: user._id,
+          },
         },
-      });
+        { idempotencyKey: `customer_${user._id}` },
+      );
       customerId = customer.id;
 
       await ctx.runMutation(internal.users.mutations.updateStripeCustomerId, {
@@ -184,8 +171,7 @@ export const createRegenerationPaymentIntent = action({
     }
 
     // Generate idempotency key
-    const resourceId = args.pageId || args.bookId;
-    const idempotencyKey = generateIdempotencyKey("regeneration", user._id, resourceId);
+    const idempotencyKey = `revision_${user._id}_${args.bookId}_${access.job._id}_${amount}`;
 
     // Create payment intent with idempotency key
     const paymentIntent = await stripe.paymentIntents.create(
@@ -204,7 +190,7 @@ export const createRegenerationPaymentIntent = action({
       },
       {
         idempotencyKey,
-      }
+      },
     );
 
     // Create payment record
@@ -230,19 +216,18 @@ export const createPrintOrderPaymentIntent = action({
   args: {
     orderId: v.id("orders"),
   },
-  handler: async (ctx, args): Promise<{ clientSecret: string | null; paymentIntentId: string; amount: number }> => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      throw new Error("Authentication required");
-    }
-
-    const user = await getAuthenticatedUserFromEmail(ctx, identity.email);
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{ clientSecret: string | null; paymentIntentId: string; amount: number }> => {
+    if (!PRICING.hardcover.checkoutEnabled) throw new Error("Hardcover orders are not open yet.");
+    const user = await currentUser(ctx);
     const stripe = getStripe();
 
     // Get order details and verify ownership
-    const order = await ctx.runQuery(internal.orders.queries.getOrderInternal, {
+    const order = (await ctx.runQuery(internal.orders.queries.getOrderInternal, {
       orderId: args.orderId,
-    }) as OrderRecord | null;
+    })) as OrderRecord | null;
 
     if (!order) {
       throw new Error("Order not found");
@@ -258,13 +243,16 @@ export const createPrintOrderPaymentIntent = action({
     let customerId = user.stripeCustomerId;
 
     if (!customerId) {
-      const customer = await stripe.customers.create({
-        email: user.email || undefined,
-        name: user.name || undefined,
-        metadata: {
-          userId: user._id,
+      const customer = await stripe.customers.create(
+        {
+          email: user.email || undefined,
+          name: user.name || undefined,
+          metadata: {
+            userId: user._id,
+          },
         },
-      });
+        { idempotencyKey: `customer_${user._id}` },
+      );
       customerId = customer.id;
 
       await ctx.runMutation(internal.users.mutations.updateStripeCustomerId, {
@@ -274,7 +262,7 @@ export const createPrintOrderPaymentIntent = action({
     }
 
     // Generate idempotency key for the order
-    const idempotencyKey = generateIdempotencyKey("print_order", user._id, args.orderId);
+    const idempotencyKey = `print_order_${user._id}_${args.orderId}_${amount}`;
 
     // Create payment intent with idempotency key
     const paymentIntent = await stripe.paymentIntents.create(
@@ -303,7 +291,7 @@ export const createPrintOrderPaymentIntent = action({
       },
       {
         idempotencyKey,
-      }
+      },
     );
 
     // Create payment record
@@ -347,11 +335,7 @@ export const processWebhookEvent = internalAction({
     let event: Stripe.Event;
 
     try {
-      event = stripe.webhooks.constructEvent(
-        args.payload,
-        args.signature,
-        webhookSecret
-      );
+      event = stripe.webhooks.constructEvent(args.payload, args.signature, webhookSecret);
     } catch (err) {
       throw new Error(`Webhook signature verification failed: ${(err as Error).message}`);
     }
@@ -364,6 +348,9 @@ export const processWebhookEvent = internalAction({
         await ctx.runMutation(internal.payments.mutations.updatePaymentStatus, {
           stripePaymentIntentId: paymentIntent.id,
           status: "succeeded",
+          live: paymentIntent.livemode,
+          amountReceived: paymentIntent.amount_received,
+          currency: paymentIntent.currency,
         });
 
         // Handle based on payment type
@@ -371,7 +358,7 @@ export const processWebhookEvent = internalAction({
 
         if (metadata.type === "print_order" && metadata.orderId) {
           await ctx.runMutation(internal.orders.mutations.updateOrderStatus, {
-            orderId: metadata.orderId as any,
+            orderId: metadata.orderId as Id<"orders">,
             status: "paid",
           });
         }

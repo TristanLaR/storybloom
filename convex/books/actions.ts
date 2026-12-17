@@ -1,432 +1,308 @@
 "use node";
 
-import { action } from "../_generated/server";
 import { v } from "convex/values";
+import { action, internalAction, type ActionCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import type { ActionCtx } from "../_generated/server";
-import { generateStoryWithGemini } from "../ai/gemini";
+import { checkArtwork } from "../ai/artReview";
+import { characterGuide } from "../ai/characterGuide";
 import {
-  generateImageWithNanoBanana,
-  generateCoverImage,
-  extractCharacterStyle,
-  PRINT_DIMENSIONS,
-  type CharacterReference,
-} from "../ai/nanoBanana";
-import type { CharacterRecord, BookRecord } from "../types";
+  getReferences,
+  getDetailReferences,
+  renderIllustration,
+  type Operation,
+} from "../ai/illustrations";
+import { BOOK_SPECS } from "../lib/config";
+import { sceneContinuity } from "../lib/bookLayout";
+import { renderTier } from "../lib/renderAccess";
+import { detectPromptInjection, quickModerationCheck } from "../moderation/contentFilter";
 
-// Main book generation action
 export const generateBook = action({
-  args: {
-    bookId: v.id("books"),
-  },
-  handler: async (ctx, args) => {
-    const geminiApiKey = process.env.GEMINI_API_KEY;
-    const nanoBananaApiKey = process.env.NANO_BANANA_API_KEY;
-
-    if (!geminiApiKey) {
-      throw new Error("GEMINI_API_KEY environment variable is not set");
-    }
-    if (!nanoBananaApiKey) {
-      throw new Error("NANO_BANANA_API_KEY environment variable is not set");
-    }
-
-    // Get the book data
-    const book = await ctx.runQuery(internal.books.internalQueries.getBookInternal, {
-      bookId: args.bookId,
-    });
-
-    if (!book) {
-      throw new Error("Book not found");
-    }
-
-    // Get characters
-    const characters = await ctx.runQuery(
-      internal.characters.internalQueries.getCharactersInternal,
-      { bookId: args.bookId }
-    );
-
-    // Create a generation job for tracking
-    const jobId = await ctx.runMutation(
-      internal.generationJobs.mutations.createGenerationJob,
-      {
-        bookId: args.bookId,
-        type: "story",
-      }
-    );
-
-    try {
-      // Update book status to generating
-      await ctx.runMutation(internal.books.internalMutations.updateBookStatusInternal, {
-        bookId: args.bookId,
-        status: "generating",
-      });
-
-      // Step 1: Process character reference images (if any) - parallelized
-      await updateJobProgress(ctx, jobId, 5, "Processing character images");
-
-      // First, get all image URLs in parallel
-      const charactersWithUrls = await Promise.all(
-        characters.map(async (char) => {
-          const imageUrl = char.referenceImageId
-            ? await ctx.storage.getUrl(char.referenceImageId)
-            : null;
-          return { char, imageUrl };
-        })
-      );
-
-      // Then extract styles in parallel for characters with images
-      const styleExtractionResults = await Promise.all(
-        charactersWithUrls.map(async ({ char, imageUrl }) => {
-          let stylePrompt: string | undefined;
-
-          if (imageUrl) {
-            try {
-              const imageBuffer = await fetchImageBuffer(imageUrl);
-              stylePrompt = await extractCharacterStyle(
-                imageBuffer,
-                char.description,
-                nanoBananaApiKey
-              );
-            } catch (error) {
-              console.error(`Failed to extract style for ${char.name}:`, error);
-              // Continue without style prompt
-            }
-          }
-
-          return { char, stylePrompt };
-        })
-      );
-
-      // Build character refs and update style prompts in parallel
-      const characterRefs: CharacterReference[] = [];
-      const styleUpdatePromises: Promise<unknown>[] = [];
-
-      for (const { char, stylePrompt } of styleExtractionResults) {
-        characterRefs.push({
-          name: char.name,
-          description: char.description,
-          stylePrompt,
-        });
-
-        // Queue style prompt update if we have one
-        if (stylePrompt) {
-          styleUpdatePromises.push(
-            ctx.runMutation(
-              internal.characters.internalMutations.updateCharacterStylePrompt,
-              {
-                characterId: char._id,
-                aiStylePrompt: stylePrompt,
-              }
-            )
-          );
-        }
-      }
-
-      // Wait for all style prompt updates to complete
-      await Promise.all(styleUpdatePromises);
-
-      // Step 2: Generate story with Gemini
-      await updateJobProgress(ctx, jobId, 15, "Generating story");
-
-      const storyParams = {
-        title: book.title,
-        theme: book.theme,
-        mood: book.mood,
-        artStyle: book.artStyle,
-        authorName: book.authorName,
-        characters: characters.map((c: CharacterRecord) => ({
-          name: c.name,
-          role: c.role,
-          description: c.description,
-          relationship: c.relationship,
-        })),
-        setting: book.setting,
-      };
-
-      const story = await generateStoryWithGemini(storyParams, geminiApiKey);
-
-      // Step 3: Create page records
-      await updateJobProgress(ctx, jobId, 25, "Creating pages");
-
-      const pageIds: Id<"pages">[] = [];
-      for (const page of story.pages) {
-        const pageId = await ctx.runMutation(internal.pages.mutations.createPage, {
-          bookId: args.bookId,
-          pageNumber: page.pageNumber,
-          pageType: page.pageType,
-          textContent: page.textContent,
-          textPosition: page.textPosition,
-          imagePrompt: page.imagePrompt,
-        });
-        pageIds.push(pageId);
-      }
-
-      // Step 4: Generate images for each page
-      await updateJobProgress(ctx, jobId, 30, "Generating illustrations");
-
-      const totalPages = story.pages.length;
-      for (let i = 0; i < totalPages; i++) {
-        const page = story.pages[i];
-        const pageId = pageIds[i];
-
-        const progressPercent = 30 + Math.floor((i / totalPages) * 55);
-        await updateJobProgress(
-          ctx,
-          jobId,
-          progressPercent,
-          `Generating illustration ${i + 1} of ${totalPages}`
-        );
-
-        try {
-          const imageResult = await generateImageWithNanoBanana(
-            {
-              prompt: page.imagePrompt,
-              style: book.artStyle,
-              characters: characterRefs,
-              dimensions: PRINT_DIMENSIONS,
-            },
-            nanoBananaApiKey
-          );
-
-          // Store the image
-          if (imageResult.imageData) {
-            const blob = new Blob([imageResult.imageData], { type: "image/png" });
-            const storageId = await ctx.storage.store(blob);
-
-            await ctx.runMutation(internal.pages.mutations.updatePageImage, {
-              pageId,
-              imageId: storageId,
-            });
-          }
-        } catch (error) {
-          console.error(`Failed to generate image for page ${i + 1}:`, error);
-          // Continue with other pages - partial failures are OK
-        }
-      }
-
-      // Step 5: Generate cover image
-      await updateJobProgress(ctx, jobId, 90, "Generating cover");
-
-      try {
-        const coverResult = await generateCoverImage(
-          story.coverPrompt,
-          book.artStyle,
-          book.title,
-          book.authorName,
-          nanoBananaApiKey
-        );
-
-        if (coverResult.imageData) {
-          const blob = new Blob([coverResult.imageData], { type: "image/png" });
-          const coverStorageId = await ctx.storage.store(blob);
-
-          await ctx.runMutation(internal.books.internalMutations.updateBookCover, {
-            bookId: args.bookId,
-            coverImageId: coverStorageId,
-          });
-        }
-      } catch (error) {
-        console.error("Failed to generate cover:", error);
-        // Continue - cover can be regenerated later
-      }
-
-      // Step 6: Update book status to draft
-      await ctx.runMutation(internal.books.internalMutations.updateBookStatusInternal, {
-        bookId: args.bookId,
-        status: "draft",
-      });
-
-      // Mark job as completed
-      await updateJobProgress(ctx, jobId, 100, "Complete");
-      await ctx.runMutation(internal.generationJobs.mutations.completeGenerationJob, {
-        jobId,
-        status: "completed",
-      });
-
-      return { success: true, bookId: args.bookId };
-    } catch (error) {
-      // Mark job as failed
-      await ctx.runMutation(internal.generationJobs.mutations.completeGenerationJob, {
-        jobId,
-        status: "failed",
-        error: (error as Error).message,
-      });
-
-      throw error;
-    }
-  },
+  args: { bookId: v.id("books") },
+  handler: async (ctx, { bookId }): Promise<Id<"generationJobs">> =>
+    ctx.runMutation(internal.books.internalMutations.startRender, { bookId, type: "story" }),
 });
 
-// Helper to update job progress
-async function updateJobProgress(
+async function runRender(
   ctx: ActionCtx,
   jobId: Id<"generationJobs">,
-  progress: number,
-  currentStep: string
-): Promise<void> {
-  await ctx.runMutation(internal.generationJobs.mutations.updateJobProgress, {
-    jobId,
-    progress,
-    currentStep,
-  });
-}
-
-// Helper to fetch image buffer from URL
-async function fetchImageBuffer(url: string): Promise<ArrayBuffer> {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Failed to fetch image: ${response.status}`);
+  revision?: {
+    pageId?: Id<"pages">;
+    operation: Operation;
+    prompt?: string;
+    layerId?: Id<"_storage">;
+  },
+) {
+  const mutations = internal.books.internalMutations;
+  const stored: Id<"_storage">[] = [];
+  try {
+    const state = await ctx.runQuery(internal.books.internalQueries.renderContext, { jobId });
+    if (!state) return;
+    const { book, pages, cast, size } = state;
+    if (!pages.length && !revision) {
+      const input = {
+        title: book.title,
+        theme: book.theme,
+        preferences: book.preferences,
+        mood: book.preferences?.moods[0] ?? book.mood,
+        artStyle: book.artStyle,
+        authorName: book.authorName,
+        setting: book.setting,
+        characters: cast.map(({ name, description, illustrationNotes, role, relationship }) => ({
+          name,
+          description,
+          illustrationNotes,
+          role,
+          relationship,
+        })),
+      };
+      const story = await ctx.runAction(internal.ai.actions.generateStory, {
+        ...input,
+        jobId,
+        pendingStory: book.pendingStory,
+      });
+      await ctx.runMutation(mutations.saveStory, {
+        jobId,
+        input: story.exchange?.input ?? JSON.stringify(input),
+        output: story.exchange?.output,
+        coverPrompt: story.coverPrompt,
+        pages: story.pages.map(
+          ({ pageNumber, pageType, textPosition, textContent, imagePrompt, visualState }) => ({
+            pageNumber,
+            pageType,
+            textPosition,
+            textContent,
+            imagePrompt,
+            visualState,
+          }),
+        ),
+      });
+      return;
+    }
+    if (
+      !revision &&
+      (pages.length !== BOOK_SPECS.totalPages ||
+        pages.some((p, index) => p.pageNumber !== index + 1))
+    )
+      throw new Error("Missing story pages.");
+    const paired = book.pairedSpreads && !revision;
+    const needsArt = (p: (typeof pages)[number]) => !p.imageId || renderTier(p.imageSize) !== size;
+    // Only older panoramic spreads need an image on both sides.
+    const page = revision
+      ? pages.find((p) => p._id === revision.pageId)
+      : paired
+        ? pages.find(
+            (p, i) =>
+              p.pageType === "story" &&
+              p.pageNumber % 2 === 0 &&
+              (needsArt(p) || (!book.pictureAndText && needsArt(pages[i + 1]))),
+          )
+        : pages.find(needsArt);
+    if (!page && !revision && book.previewCoverId) {
+      await ctx.runMutation(mutations.saveArtwork, {
+        jobId,
+        images: [book.previewCoverId],
+        operation: "illustrate",
+      });
+      return;
+    }
+    const spread = !!(paired && page && !book.pictureAndText);
+    if (revision?.pageId && !page) throw new Error("Page not found.");
+    const operation = revision?.operation ?? "illustrate";
+    const layer = page?.layers?.find((l) => l.imageId === revision?.layerId);
+    const sourceId = revision?.layerId ? layer?.imageId : page ? page.imageId : book.coverImageId;
+    // A spread may borrow only earlier art. Use the cover as a second,
+    // stable design reference when the previous picture has a different cast.
+    const scene =
+      page?.pageType === "story" && book.pairedSpreads
+        ? sceneContinuity(pages, page.pageNumber, !!book.pictureAndText)
+        : undefined;
+    const prior = scene
+      ? pages.slice(0, (scene.context.sceneNumber - 1) * 2 + 1)
+      : page
+        ? pages.slice(0, page.pageNumber - 1)
+        : pages;
+    const priorArt = prior.filter((p) => p.pageType === "story" && !needsArt(p));
+    const earlierArt = priorArt.at(-1)?.imageId;
+    const designId = book.previewCoverId ?? priorArt[0]?.imageId;
+    const styleId = earlierArt ?? book.previewCoverId;
+    const facing = (spread || book.pictureAndText) && page ? pages[page.pageNumber] : undefined;
+    const prompt =
+      revision?.prompt ||
+      (page
+        ? book.pictureAndText && facing
+          ? [
+              scene ? scene.picture : page.imagePrompt,
+              "Paint one clear instant from the approved sceneText as a full square illustration. The approved words take priority over the plan.",
+              "Use previousText to carry forward location, who holds each object, clothing and the emotional state. Change the pose or framing to show what happens now. Use nextText only as a boundary. Never reveal the next event early. No montage, captions, lettering, gutters or space for text.",
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : facing
+            ? [
+                scene ? scene.picture : page.imagePrompt,
+                book.preferences &&
+                  "Match the actions and props in the approved sceneText and facingText if they differ from the original plan. Draw no letters.",
+                page.textContent &&
+                  `Leave quiet space at the ${page.textPosition} of the left half for text added later.`,
+                facing.textContent &&
+                  `Leave quiet space at the ${facing.textPosition} of the right half for text added later.`,
+              ]
+                .filter(Boolean)
+                .join(" ")
+            : `${page.imagePrompt}. Leave quieter space at the ${page.textPosition} for text added later.`
+        : `Front cover. ${book.coverPrompt || book.title}. Leave space for typeset title and author.`);
+    if (!quickModerationCheck(prompt).isClean || detectPromptInjection(prompt).detected) {
+      throw new Error("Please change the illustration description.");
+    }
+    const usePhotos = operation === "illustrate" || operation === "edit";
+    const context = {
+      title: book.title,
+      theme: book.theme,
+      setting: book.setting,
+      places: book.preferences?.places,
+      moods: book.preferences?.moods ?? [book.mood],
+      readerAge: book.preferences?.age,
+      details: book.preferences?.details,
+      visualDetails: book.preferences?.visualDetails,
+      sceneText: book.pictureAndText ? facing?.textContent : page?.textContent,
+      ...((operation === "illustrate" || operation === "edit") && scene?.context),
+      facingText: book.pictureAndText ? undefined : facing?.textContent,
+      selectedLayer: layer?.label,
+    };
+    // Layer operations use the source pixels and named cast without sending
+    // unrelated family photos. A full scene also needs the visual references.
+    const characters = await getReferences(ctx, cast, usePhotos);
+    // Establish the cartoon design once. Following pages and the cover use
+    // actual book artwork so they carry forward the same cast and medium.
+    const previousPage =
+      operation === "illustrate" && styleId ? await ctx.storage.get(styleId) : null;
+    const images = await renderIllustration({
+      size,
+      spread,
+      style: book.artStyle,
+      operation,
+      prompt,
+      sceneContext: context,
+      characters: characters.map((character, index) => ({
+        ...character,
+        pronouns: index === 0 ? book.preferences?.pronouns : undefined,
+      })),
+      details: usePhotos ? await getDetailReferences(ctx, book) : [],
+      previousPage: !!previousPage,
+      designReference:
+        operation === "illustrate" && scene && designId && designId !== styleId
+          ? ((await ctx.storage.get(designId)) ?? undefined)
+          : undefined,
+      styleReference: previousPage ?? undefined,
+      characterGuide: operation === "illustrate" && !previousPage ? characterGuide() : undefined,
+      source:
+        operation !== "illustrate" && sourceId
+          ? ((await ctx.storage.get(sourceId)) ?? undefined)
+          : undefined,
+    });
+    for (const image of images) stored.push(await ctx.storage.store(image));
+    await ctx.runMutation(mutations.saveArtwork, {
+      jobId,
+      pageId: page?._id,
+      images: stored,
+      input: JSON.stringify({
+        operation,
+        prompt,
+        context,
+        style: book.artStyle,
+        characters: characters.map(
+          ({ name, role, relationship, description, illustrationNotes }) => ({
+            name,
+            role,
+            relationship,
+            description,
+            illustrationNotes,
+          }),
+        ),
+      }),
+      operation,
+      layerId: revision?.layerId,
+      label: revision?.prompt,
+    });
+  } catch (error) {
+    await ctx.runMutation(mutations.failRender, {
+      jobId,
+      error: "We couldn’t finish this step. Your progress is saved. Please retry.",
+    });
+    await Promise.allSettled(stored.map((id) => ctx.storage.delete(id)));
+    throw error;
   }
-  return await response.arrayBuffer();
 }
 
-// Action to regenerate a single page image
+// Schedule each spread or cover separately to stay within the action timeout.
+// Completed images at the right resolution are reused after a retry.
+export const renderNext = internalAction({
+  args: { jobId: v.id("generationJobs") },
+  handler: async (ctx, { jobId }): Promise<void> => runRender(ctx, jobId),
+});
+
 export const regeneratePageImage = action({
   args: {
     pageId: v.id("pages"),
+    layerId: v.optional(v.id("_storage")),
     newPrompt: v.optional(v.string()),
+    operation: v.optional(v.union(v.literal("edit"), v.literal("add"), v.literal("separate"))),
   },
-  handler: async (ctx, args) => {
-    const nanoBananaApiKey = process.env.NANO_BANANA_API_KEY;
-    if (!nanoBananaApiKey) {
-      throw new Error("NANO_BANANA_API_KEY environment variable is not set");
-    }
-
-    // Get the page
+  handler: async (ctx, args): Promise<void> => {
     const page = await ctx.runQuery(internal.pages.queries.getPageInternal, {
       pageId: args.pageId,
     });
-
-    if (!page) {
-      throw new Error("Page not found");
+    if (!page) throw new Error("Page not found.");
+    if (
+      args.layerId &&
+      (args.operation !== "edit" || !page.layers?.some((l) => l.imageId === args.layerId))
+    ) {
+      throw new Error("Select a layer to edit.");
     }
-
-    // Get the book for style info
-    const book = await ctx.runQuery(internal.books.internalQueries.getBookInternal, {
+    const prompt = args.newPrompt?.trim();
+    if (args.operation && !prompt) throw new Error("Describe the change first.");
+    if ((prompt?.length ?? 0) > 1000) throw new Error("Use at most 1,000 characters.");
+    const jobId = await ctx.runMutation(internal.books.internalMutations.startRender, {
+      type: "single_image",
       bookId: page.bookId,
+      pageId: page._id,
     });
-
-    if (!book) {
-      throw new Error("Book not found");
-    }
-
-    // Get characters for consistency
-    const characters = await ctx.runQuery(
-      internal.characters.internalQueries.getCharactersInternal,
-      { bookId: page.bookId }
-    );
-
-    const characterRefs: CharacterReference[] = characters.map((c: CharacterRecord) => ({
-      name: c.name,
-      description: c.description,
-      stylePrompt: c.aiStylePrompt,
-    }));
-
-    // Generate new image
-    const prompt = args.newPrompt || page.imagePrompt;
-    const imageResult = await generateImageWithNanoBanana(
-      {
-        prompt,
-        style: book.artStyle,
-        characters: characterRefs,
-        dimensions: PRINT_DIMENSIONS,
-      },
-      nanoBananaApiKey
-    );
-
-    // Store the new image
-    if (imageResult.imageData) {
-      const blob = new Blob([imageResult.imageData], { type: "image/png" });
-      const storageId = await ctx.storage.store(blob);
-
-      await ctx.runMutation(internal.pages.mutations.updatePageImage, {
-        pageId: args.pageId,
-        imageId: storageId,
-      });
-
-      // Update prompt if it changed
-      if (args.newPrompt) {
-        await ctx.runMutation(internal.pages.mutations.updatePagePrompt, {
-          pageId: args.pageId,
-          imagePrompt: args.newPrompt,
-        });
-      }
-
-      // Increment regeneration count
-      await ctx.runMutation(internal.pages.mutations.incrementRegenerationCount, {
-        pageId: args.pageId,
-      });
-
-      return { success: true, storageId };
-    }
-
-    return { success: false };
+    await runRender(ctx, jobId, {
+      pageId: page._id,
+      prompt,
+      layerId: args.layerId,
+      operation: args.layerId ? "editLayer" : (args.operation ?? (prompt ? "edit" : "illustrate")),
+    });
   },
 });
 
-// Action to regenerate the book cover
 export const regenerateCover = action({
-  args: {
-    bookId: v.id("books"),
-    newPrompt: v.optional(v.string()),
-  },
-  handler: async (ctx, args) => {
-    const nanoBananaApiKey = process.env.NANO_BANANA_API_KEY;
-    if (!nanoBananaApiKey) {
-      throw new Error("NANO_BANANA_API_KEY environment variable is not set");
-    }
-
-    // Get the book
-    const book = await ctx.runQuery(internal.books.internalQueries.getBookInternal, {
-      bookId: args.bookId,
+  args: { bookId: v.id("books"), newPrompt: v.optional(v.string()) },
+  handler: async (ctx, { bookId, newPrompt }): Promise<void> => {
+    if ((newPrompt?.length ?? 0) > 1000) throw new Error("Use at most 1,000 characters.");
+    const jobId = await ctx.runMutation(internal.books.internalMutations.startRender, {
+      type: "cover",
+      bookId,
     });
+    await runRender(ctx, jobId, {
+      operation: newPrompt?.trim() ? "edit" : "illustrate",
+      prompt: newPrompt?.trim(),
+    });
+  },
+});
 
-    if (!book) {
-      throw new Error("Book not found");
-    }
-
-    // Use new prompt or default cover prompt
-    const coverPrompt =
-      args.newPrompt ||
-      book.coverPrompt ||
-      `A beautiful children's book cover for "${book.title}" in ${book.artStyle} style, featuring magical and whimsical elements that capture the essence of a children's adventure story`;
-
-    // Generate new cover
-    const coverResult = await generateCoverImage(
-      coverPrompt,
-      book.artStyle,
-      book.title,
-      book.authorName,
-      nanoBananaApiKey
-    );
-
-    if (coverResult.imageData) {
-      const blob = new Blob([coverResult.imageData], { type: "image/png" });
-      const coverStorageId = await ctx.storage.store(blob);
-
-      // Update book with new cover
-      await ctx.runMutation(internal.books.internalMutations.updateBookCover, {
-        bookId: args.bookId,
-        coverImageId: coverStorageId,
-      });
-
-      // Update cover prompt if it changed
-      if (args.newPrompt) {
-        await ctx.runMutation(internal.books.internalMutations.updateBookCoverPrompt, {
-          bookId: args.bookId,
-          coverPrompt: args.newPrompt,
-        });
-      }
-
-      // Increment cover regeneration count
-      await ctx.runMutation(internal.books.internalMutations.incrementCoverRegenerationCount, {
-        bookId: args.bookId,
-      });
-
-      return { success: true, storageId: coverStorageId };
-    }
-
-    return { success: false };
+// An unavailable review must never trigger a second image purchase or prevent
+// the family from opening the finished book.
+export const reviewArtwork = internalAction({
+  args: { jobId: v.id("generationJobs") },
+  handler: async (ctx, { jobId }): Promise<void> => {
+    const mutations = internal.books.internalMutations;
+    const snapshot = await ctx.runMutation(mutations.claimArtReview, { jobId });
+    if (!snapshot) return;
+    const report = await checkArtwork(snapshot.book, snapshot.pages, (id) =>
+      ctx.storage.get(id),
+    ).catch(() => undefined);
+    await ctx.runMutation(mutations.finishArtReview, { jobId, report });
   },
 });

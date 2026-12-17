@@ -40,3 +40,44 @@ export const getCharacter = query({
     return character;
   },
 });
+
+// Character Template Queries
+export const getUserCharacterTemplates = query({
+  args: {},
+  handler: async (ctx) => {
+    const user = await getOptionalAuthenticatedUser(ctx);
+    if (!user) {
+      return [];
+    }
+
+    const templates = await ctx.db
+      .query("characterTemplates")
+      .withIndex("by_user_created", (q) => q.eq("userId", user._id))
+      .order("asc")
+      .collect();
+    return Promise.all(
+      templates.map(async (template) => ({
+        ...template,
+        portraitUrl: template.portraitId ? await ctx.storage.getUrl(template.portraitId) : null,
+        photoUrls: await Promise.all((template.photoIds ?? []).map((id) => ctx.storage.getUrl(id))),
+      })),
+    );
+  },
+});
+
+export const getCharacterTemplate = query({
+  args: { templateId: v.id("characterTemplates") },
+  handler: async (ctx, args) => {
+    const user = await getOptionalAuthenticatedUser(ctx);
+    const template = await ctx.db.get(args.templateId);
+
+    if (!template) return null;
+
+    // Verify the user owns this template
+    if (!user || template.userId !== user._id) {
+      return null;
+    }
+
+    return template;
+  },
+});

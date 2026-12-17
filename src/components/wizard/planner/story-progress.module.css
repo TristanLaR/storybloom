@@ -1,0 +1,223 @@
+.progress {
+  color: #172e49;
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 0.65rem;
+  margin: 0.65rem auto 1rem;
+  line-height: 1.4;
+}
+.book {
+  width: min(100%, 14rem);
+  overflow: visible;
+}
+.steps {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 800;
+  font-size: 0.94rem;
+}
+.steps i {
+  width: 2rem;
+  border-top: 2px dashed #b4bcb9;
+  margin: 0 0.2rem;
+}
+.steps span {
+  display: grid;
+  place-items: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 50%;
+  background: #d93421;
+  color: white;
+}
+.steps span[data-pending="true"] {
+  color: #4a5c71;
+  background: #efe8db;
+}
+.steps span[data-done="true"] {
+  background: #157767;
+}
+.progress strong {
+  font:
+    750 1.5rem/1.2 var(--story-serif),
+    Georgia,
+    serif;
+  letter-spacing: -0.035em;
+  margin-top: 0.45rem;
+  text-wrap: balance;
+}
+.caption {
+  max-width: 21rem;
+  min-height: 4.2em;
+  color: #3f5568;
+  text-wrap: pretty;
+}
+.star {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: shine 2s ease-in-out infinite alternate;
+}
+.star:nth-child(2) {
+  animation-delay: -1.2s;
+}
+.star:nth-child(3) {
+  animation-delay: -0.8s;
+}
+@keyframes shine {
+  from {
+    opacity: 0.4;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .progress strong {
+    animation: arrive 0.22s cubic-bezier(0.23, 1, 0.32, 1);
+  }
+  .pencil {
+    animation: write 4s linear infinite;
+  }
+  .writing path {
+    transform-box: fill-box;
+    transform-origin: left;
+    animation: firstLine 4s linear infinite;
+  }
+  .writing path:nth-child(2) {
+    animation-name: secondLine;
+  }
+  .writing path:nth-child(3) {
+    animation-name: thirdLine;
+  }
+  .lens {
+    animation: read 4s cubic-bezier(0.77, 0, 0.175, 1) infinite;
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(12%);
+  }
+}
+@keyframes read {
+  0%,
+  100% {
+    transform: translate(-17px, -8px);
+  }
+  24% {
+    transform: translate(20px, -10px);
+  }
+  48% {
+    transform: translate(-14px, 6px);
+  }
+  72% {
+    transform: translate(16px, 9px);
+  }
+  85% {
+    transform: translate(6px, 16px);
+  }
+}
+/* The pencil returns to the margin between lines, then lifts off the paper. */
+@keyframes write {
+  0%,
+  5%,
+  100% {
+    transform: translate(0, 0);
+  }
+  15% {
+    transform: translate(27px, -3px);
+  }
+  25% {
+    transform: translate(54px, -4px);
+  }
+  29% {
+    transform: translate(30px, -10px);
+  }
+  35% {
+    transform: translate(0, 11px);
+  }
+  45% {
+    transform: translate(27px, 8px);
+  }
+  55% {
+    transform: translate(55px, 7px);
+  }
+  59% {
+    transform: translate(31px, 1px);
+  }
+  65% {
+    transform: translate(0, 22px);
+  }
+  80% {
+    transform: translate(38px, 19px);
+  }
+  87% {
+    transform: translate(44px, 11px);
+  }
+  94% {
+    transform: translate(12px, -6px);
+  }
+}
+@keyframes firstLine {
+  0%,
+  5% {
+    transform: scaleX(0.02);
+    opacity: 0;
+  }
+  6% {
+    opacity: 1;
+  }
+  25%,
+  90% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  98%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}
+@keyframes secondLine {
+  0%,
+  35% {
+    transform: scaleX(0.02);
+    opacity: 0;
+  }
+  36% {
+    opacity: 1;
+  }
+  55%,
+  90% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  98%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}
+@keyframes thirdLine {
+  0%,
+  65% {
+    transform: scaleX(0.02);
+    opacity: 0;
+  }
+  66% {
+    opacity: 1;
+  }
+  80%,
+  90% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  98%,
+  100% {
+    transform: scaleX(1);
+    opacity: 0;
+  }
+}

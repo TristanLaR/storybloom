@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#d9f1fa"/>
+      <stop offset="1" stop-color="#f8fcf8"/>
+    </linearGradient>
+    <path id="cloud" d="M0 23Q-4 10 14 10Q21-9 41 6Q64-1 68 16Q83 14 84 24Q55 29 2 26Z" fill="#fff"/>
+    <g id="tree">
+      <path d="M0 0Q-3 22-16 39L-8 37Q-14 51-24 60L-13 58Q-18 70-31 82Q-14 86 0 85Z" fill="#6fb3a4"/>
+      <path d="M0 0Q5 26 16 39L8 37Q14 48 24 60L13 58Q22 74 31 82Q14 85 0 85Z" fill="#549d99"/>
+      <path d="M0 32L1 92M0 60L11 51M0 74L-13 64" fill="none" stroke="#358689" stroke-width="2" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <rect width="100%" height="100%" fill="url(#sky)"/>
+  <svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMin meet">
+  <g opacity=".9">
+    <circle fill="#ffcf68" cx="80" cy="53" r="21"/>
+    <path d="M80 24V16M58 32L52 26M49 53L41 54M102 32L108 26M111 54L119 54M80 82V89" stroke="#fec361" stroke-width="3.5" stroke-linecap="round"/>
+    <use href="#cloud" x="15" y="56"/>
+    <use href="#cloud" x="270" y="69"/>
+    <use href="#cloud" transform="translate(335 98) scale(.6)"/>
+    <use href="#cloud" transform="translate(126 26) scale(.46)"/>
+  </g>
+  </svg>
+  <svg viewBox="0 0 400 400" preserveAspectRatio="xMidYMax meet">
+  <path d="M0 293 Q55 273 142 330 T305 305 T400 288 V400H0Z" fill="#c9e3e9"/>
+  <path d="M0 323Q68 289 154 338T340 326L400 302V400H0Z" fill="#a7d4cc"/>
+  <path d="M0 331Q110 319 227 400H0M400 316Q324 303 249 369L193 400H400Z" fill="#85c6b3"/>
+  <use href="#tree" transform="translate(33 263) scale(.98)"/>
+  <use href="#tree" transform="translate(80 308) scale(.65)"/>
+  <use href="#tree" transform="translate(366 224) scale(1.33)"/>
+  <use href="#tree" transform="translate(313 280) scale(.86)"/>
+  <use href="#tree" transform="translate(280 319) scale(.54)"/>
+  <path d="M0 344Q124 355 192 400H0M400 320Q287 346 206 400H400" fill="#68ad9d"/>
+  <path d="M106 371l-4-6m11 8 2-6m193-1 2-6m-10 8-3-4M46 361l1-4m5 3 3-3" stroke="#fff4d3" stroke-width="3" stroke-linecap="round" fill="none"/>
+  </svg>
+</svg>
