@@ -8,6 +8,9 @@
     "build": "next build",
     "start": "next start",
     "test": "esbuild tests/*.test.mjs --bundle --platform=node --packages=external --format=esm --outdir=.next/tests --out-extension:.js=.mjs && node --test .next/tests/*.test.mjs",
+    "typecheck": "next typegen && tsc --noEmit --incremental --tsBuildInfoFile .next/cache/check-app.tsbuildinfo",
+    "typecheck:convex": "tsc --noEmit -p convex/tsconfig.json --incremental --tsBuildInfoFile .next/cache/check-convex.tsbuildinfo",
+    "check": "npm run typecheck && npm run typecheck:convex && npm test && npm run lint",
     "lint": "eslint"
   },
   "dependencies": {
