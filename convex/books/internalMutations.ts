@@ -4,7 +4,7 @@ import { BOOK_SPECS } from "../lib/config";
 import { reserveRender } from "../lib/renderQueue";
 import { getAuthenticatedUser, verifyBookOwnership } from "../lib/authHelpers";
 import { internal } from "../_generated/api";
-import { getRenderAccess, renderTier } from "../lib/renderAccess";
+import { getRenderEntitlement, renderTier } from "../lib/renderAccess";
 import { internalMutation } from "../_generated/server";
 import { v } from "convex/values";
 
@@ -277,7 +277,7 @@ export const saveArtwork = internalMutation({
       throw new Error("Job stopped.");
     const book = await ctx.db.get(job.bookId);
     const size = renderTier(job.size);
-    if (!book || (await getRenderAccess(ctx, book)).size !== size)
+    if (!book || (await getRenderEntitlement(ctx, book)).size !== size)
       throw new Error("Render access changed.");
     const now = Date.now();
     const revision = job.type !== "story";
@@ -410,7 +410,7 @@ export const claimArtReview = internalMutation({
       book?.artReview?.jobId !== jobId ||
       book.artReview.status !== "queued" ||
       !book.coverImageId ||
-      (await getRenderAccess(ctx, book)).size !== renderTier(job.size)
+      (await getRenderEntitlement(ctx, book)).size !== renderTier(job.size)
     )
       return null;
     const pages = await ctx.db

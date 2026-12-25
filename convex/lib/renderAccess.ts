@@ -25,12 +25,17 @@ export function renderAccess(book: Doc<"books">, payments: Doc<"payments">[], te
   return { size, revisions: size ? PRICING.includedRevisions + extra : 0 };
 }
 
-export async function getRenderAccess(ctx: Pick<QueryCtx, "db">, book: Doc<"books">) {
+// Mutations checking only the purchased tier do not need the job history.
+export async function getRenderEntitlement(ctx: Pick<QueryCtx, "db">, book: Doc<"books">) {
   const payments = await ctx.db
     .query("payments")
     .withIndex("by_book", (q) => q.eq("bookId", book._id))
     .collect();
-  const { size, revisions } = renderAccess(book, payments, process.env.STORYBLOOM_TESTER_ID);
+  return renderAccess(book, payments, process.env.STORYBLOOM_TESTER_ID);
+}
+
+export async function getRenderAccess(ctx: Pick<QueryCtx, "db">, book: Doc<"books">) {
+  const { size, revisions } = await getRenderEntitlement(ctx, book);
   const jobs = await ctx.db
     .query("generationJobs")
     .withIndex("by_book", (q) => q.eq("bookId", book._id))

@@ -23,7 +23,7 @@ import assert from "node:assert/strict";
 import Stripe from "stripe";
 import { PDFDocument, PDFName } from "pdf-lib";
 import { PRICING, hardcoverEstimate, usd } from "../convex/lib/pricing";
-import { renderAccess, getRenderAccess } from "../convex/lib/renderAccess";
+import { renderAccess, getRenderAccess, getRenderEntitlement } from "../convex/lib/renderAccess";
 import { layerPlacement } from "../convex/lib/placement";
 import { createBookWithCharacters } from "../convex/books/mutations";
 import {
@@ -143,6 +143,28 @@ function context(payment = { ...paid }) {
   };
   return { ctx, scheduled, jobs: generationJobs, payment, storedBook: books[0] };
 }
+
+test("tier checks skip job history while revision checks still count it", async () => {
+  const { ctx, storedBook, jobs, payment } = context();
+  const queries = [];
+  const query = ctx.db.query.bind(ctx.db);
+  ctx.db.query = (name) => {
+    queries.push(name);
+    return query(name);
+  };
+  jobs.push({ type: "illustration", size: "4K", status: "complete" });
+  assert.deepEqual(await getRenderEntitlement(ctx, storedBook), { size: "high", revisions: 5 });
+  assert.deepEqual(queries, ["payments"]);
+  queries.length = 0;
+  assert.deepEqual(await getRenderAccess(ctx, storedBook), {
+    size: "high",
+    remaining: 4,
+    job: jobs[0],
+  });
+  assert.deepEqual(queries, ["payments", "generationJobs"]);
+  payment.status = "refunded";
+  assert.equal((await getRenderEntitlement(ctx, storedBook)).size, null);
+});
 
 test("Stripe signature, exact amount, replay, mode and refund are enforced before scheduling", async () => {
   for (const live of [false, true]) {
