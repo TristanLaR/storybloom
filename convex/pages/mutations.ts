@@ -1,5 +1,5 @@
 import { reserveRender } from "../lib/renderQueue";
-import { getRenderAccess } from "../lib/renderAccess";
+import { getRenderEntitlement } from "../lib/renderAccess";
 import { isTextPage, pageTextLimit } from "../lib/bookLayout";
 import { BOOK_SPECS } from "../lib/config";
 import { detectPromptInjection, quickModerationCheck } from "../moderation/contentFilter";
@@ -227,7 +227,7 @@ export const saveManuscript = mutation({
   args: { bookId: v.id("books"), text: v.array(v.string()), approve: v.boolean() },
   handler: async (ctx, { bookId, text, approve }) => {
     const book = await verifyBookOwnership(ctx, bookId, await getAuthenticatedUser(ctx));
-    if (!book.awaitingApproval || !(await getRenderAccess(ctx, book)).size)
+    if (!book.awaitingApproval || !(await getRenderEntitlement(ctx, book)).size)
       throw new Error("This book is not waiting for review.");
     const pages = await ctx.db
       .query("pages")

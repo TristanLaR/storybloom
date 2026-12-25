@@ -1,5 +1,5 @@
 import { queuePortrait } from "./portraits";
-import { getRenderAccess } from "../lib/renderAccess";
+import { getRenderEntitlement } from "../lib/renderAccess";
 import { detectPromptInjection, quickModerationCheck } from "../moderation/contentFilter";
 import { action, internalMutation, mutation } from "../_generated/server";
 import { internal } from "../_generated/api";
@@ -35,7 +35,7 @@ export const saveArtNotes = mutation({
   },
   handler: async (ctx, { bookId, changes }) => {
     const book = await verifyBookOwnership(ctx, bookId, await getAuthenticatedUser(ctx));
-    if (!book.awaitingApproval || !(await getRenderAccess(ctx, book)).size)
+    if (!book.awaitingApproval || !(await getRenderEntitlement(ctx, book)).size)
       throw new Error("This book is not waiting for review.");
     validateCharactersArray(changes);
     for (const { characterId, notes } of changes) {
